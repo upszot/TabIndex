@@ -2,6 +2,47 @@ import { VALID_TAB_GROUP_COLORS } from '../core/default-taxonomy.js';
 import { isOwnExtensionUrl } from '../core/url-utils.js';
 
 /**
+ * Obtiene todos los Chrome Tab Groups abiertos actualmente (ej. grupos manuales como "PERT").
+ */
+export async function getChromeTabGroups() {
+  if (!chrome.tabGroups?.query) return [];
+  try {
+    const groups = await chrome.tabGroups.query({});
+    return (groups || []).map((g) => ({
+      id: g.id,
+      title: g.title || '',
+      color: g.color || 'grey',
+      windowId: g.windowId,
+      collapsed: Boolean(g.collapsed),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Actualiza título y/o color de uno o más Chrome Tab Groups existentes.
+ */
+export async function updateChromeTabGroups(groupIds, { title, color }) {
+  if (!chrome.tabGroups?.update) return 0;
+  let updated = 0;
+  for (const id of groupIds || []) {
+    if (typeof id !== 'number') continue;
+    const payload = {};
+    if (typeof title === 'string') payload.title = title.trim();
+    if (color && VALID_TAB_GROUP_COLORS.includes(color)) payload.color = color;
+    if (Object.keys(payload).length === 0) continue;
+    try {
+      await chrome.tabGroups.update(id, payload);
+      updated += 1;
+    } catch {
+      // El grupo puede haber sido cerrado
+    }
+  }
+  return updated;
+}
+
+/**
  * Escanea todas las ventanas accesibles de Chrome y devuelve sus pestañas,
  * excluyendo las pestañas pertenecientes a la propia extensión TabIndex.
  */
@@ -51,12 +92,29 @@ export async function closeTabs(tabIds) {
 }
 
 /**
- * Agrupa las pestañas reales en Chrome Tab Groups por categoría dentro de cada ventana.
- * Omite pestañas fijadas (pinned) y verifica que cada pestaña siga viva antes de agrupar.
+ * Agrupa las pestañas reales en Chrome Tab Groups por tema.
+ *
+ * @param {object} indexData
+ * @param {{
+ *   minTabsPerGroup?: number,
+ *   preserveExistingGroups?: boolean,
+ *   consolidateAcrossWindows?: boolean,
+ *   categoryIds?: string[] | null,
+ *   collapseGroups?: boolean,
+ * }} [options]
  */
 export async function groupTabsByCategory(indexData, options = {}) {
-  const { minTabsPerGroup = 1 } = options;
+  const {
+    minTabsPerGroup = 1,
+    preserveExistingGroups = true,
+    consolidateAcrossWindows = false,
+    categoryIds = null,
+    collapseGroups = false,
+  } = options;
+
   const extensionId = chrome.runtime.id;
+  const selectedCatSet =
+    Array.isArray(categoryIds) && categoryIds.length > 0 ? new Set(categoryIds) : null;
 
   // Consultar estado actual en vivo para evitar errores con pestañas cerradas o movidas
   const liveTabs = await chrome.tabs.query({});
@@ -68,16 +126,112 @@ export async function groupTabsByCategory(indexData, options = {}) {
     }
   }
 
-  // Agrupar por (windowId -> categoryId -> { meta, tabIds })
-  const byWindow = new Map();
   let skippedPinned = 0;
+  let skippedAlreadyGrouped = 0;
+  let groupsCreated = 0;
+  let groupedTabs = 0;
+  const affectedWindows = new Set();
 
-  for (const cat of indexData.categories || []) {
+  const targetCategories = (indexData.categories || []).filter(
+    (cat) => !selectedCatSet || selectedCatSet.has(cat.id)
+  );
+
+  if (consolidateAcrossWindows) {
+    // Consolidar cada tema en una sola ventana (separando normales e incógnito por regla de Chrome)
+    for (const cat of targetCategories) {
+      if (preserveExistingGroups && cat.isChromeGroup) {
+        skippedAlreadyGrouped += (cat.tabs || []).length;
+        continue;
+      }
+
+      const byIncognito = new Map(); // boolean -> liveTab[]
+      for (const tab of cat.tabs || []) {
+        const live = liveById.get(tab.id);
+        if (!live) continue;
+        if (live.pinned) {
+          skippedPinned += 1;
+          continue;
+        }
+        if (preserveExistingGroups && typeof live.groupId === 'number' && live.groupId !== -1) {
+          skippedAlreadyGrouped += 1;
+          continue;
+        }
+        const key = Boolean(live.incognito);
+        if (!byIncognito.has(key)) byIncognito.set(key, []);
+        byIncognito.get(key).push(live);
+      }
+
+      const color = VALID_TAB_GROUP_COLORS.includes(cat.tabGroupColor) ? cat.tabGroupColor : 'grey';
+
+      for (const tabsInMode of byIncognito.values()) {
+        if (tabsInMode.length < minTabsPerGroup) continue;
+
+        // Elegir la ventana que ya tiene más pestañas de este tema para minimizar movimientos
+        const countsByWin = new Map();
+        for (const t of tabsInMode) {
+          countsByWin.set(t.windowId, (countsByWin.get(t.windowId) || 0) + 1);
+        }
+        let targetWindowId = tabsInMode[0].windowId;
+        let maxCount = 0;
+        for (const [winId, count] of countsByWin.entries()) {
+          if (count > maxCount) {
+            maxCount = count;
+            targetWindowId = winId;
+          }
+        }
+
+        const toMove = tabsInMode
+          .filter((t) => t.windowId !== targetWindowId)
+          .map((t) => t.id);
+
+        if (toMove.length > 0) {
+          await chrome.tabs.move(toMove, { windowId: targetWindowId, index: -1 });
+        }
+
+        const tabIds = tabsInMode.map((t) => t.id);
+        const groupId = await chrome.tabs.group({
+          tabIds,
+          createProperties: { windowId: targetWindowId },
+        });
+        await chrome.tabGroups.update(groupId, {
+          title: cat.name,
+          color,
+          collapsed: Boolean(collapseGroups),
+        });
+
+        groupsCreated += 1;
+        groupedTabs += tabIds.length;
+        affectedWindows.add(targetWindowId);
+      }
+    }
+
+    return {
+      groupsCreated,
+      groupedTabs,
+      skippedPinned,
+      skippedAlreadyGrouped,
+      windowsAffected: affectedWindows.size,
+    };
+  }
+
+  // Modo por ventana (no mueve pestañas entre ventanas)
+  const byWindow = new Map();
+
+  for (const cat of targetCategories) {
+    if (preserveExistingGroups && cat.isChromeGroup) {
+      skippedAlreadyGrouped += (cat.tabs || []).length;
+      continue;
+    }
+
     for (const tab of cat.tabs || []) {
       const live = liveById.get(tab.id);
       if (!live) continue;
       if (live.pinned) {
         skippedPinned += 1;
+        continue;
+      }
+      if (preserveExistingGroups && typeof live.groupId === 'number' && live.groupId !== -1) {
+        skippedAlreadyGrouped += 1;
         continue;
       }
 
@@ -96,10 +250,6 @@ export async function groupTabsByCategory(indexData, options = {}) {
     }
   }
 
-  let groupsCreated = 0;
-  let groupedTabs = 0;
-  const affectedWindows = new Set();
-
   for (const [windowId, winMap] of byWindow.entries()) {
     for (const groupInfo of winMap.values()) {
       if (groupInfo.tabIds.length < minTabsPerGroup) continue;
@@ -110,7 +260,7 @@ export async function groupTabsByCategory(indexData, options = {}) {
       await chrome.tabGroups.update(groupId, {
         title: groupInfo.name,
         color: groupInfo.color,
-        collapsed: false,
+        collapsed: Boolean(collapseGroups),
       });
       groupsCreated += 1;
       groupedTabs += groupInfo.tabIds.length;
@@ -122,6 +272,7 @@ export async function groupTabsByCategory(indexData, options = {}) {
     groupsCreated,
     groupedTabs,
     skippedPinned,
+    skippedAlreadyGrouped,
     windowsAffected: affectedWindows.size,
   };
 }
