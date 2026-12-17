@@ -1,23 +1,30 @@
-import { getCustomRules, getPreferences, saveSnapshot } from '../chrome/storage-service.js';
-import { groupTabsByCategory, scanAllWindows } from '../chrome/tabs-service.js';
+import { getCustomRules, getPreferences } from '../chrome/storage-service.js';
+import { discardTabs, getSystemMemoryInfo, scanAllWindows } from '../chrome/tabs-service.js';
 import { exportToMarkdown } from '../core/exporters.js';
 import { buildTabIndex } from '../core/index-builder.js';
+import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
 import { escapeHtml } from '../core/url-utils.js';
 
 let currentIndex = null;
+let currentMemoryReport = null;
 
 const elWindows = document.getElementById('stat-windows');
 const elTabs = document.getElementById('stat-tabs');
-const elCategories = document.getElementById('stat-categories');
+const elRamActive = document.getElementById('stat-ram-active');
 const elDuplicates = document.getElementById('stat-duplicates');
+const btnStatRam = document.getElementById('btn-stat-ram');
 const btnStatDups = document.getElementById('btn-stat-dups');
+const elRamVal = document.getElementById('ram-mini-val');
+const elRamFill = document.getElementById('ram-mini-fill');
+const elRamMini = document.getElementById('ram-mini');
 const elCatList = document.getElementById('cat-list');
 const elToast = document.getElementById('toast');
 
 const btnOpenIndex = document.getElementById('btn-open-index');
+const btnOpenMemory = document.getElementById('btn-open-memory');
+const btnOpenBookmarks = document.getElementById('btn-open-bookmarks');
+const btnDiscardIdle = document.getElementById('btn-discard-idle');
 const btnCopyMd = document.getElementById('btn-copy-md');
-const btnSaveSnapshot = document.getElementById('btn-save-snapshot');
-const btnGroupChrome = document.getElementById('btn-group-chrome');
 
 let toastTimer = null;
 function showToast(message) {
@@ -25,7 +32,7 @@ function showToast(message) {
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     elToast.textContent = '';
-  }, 3000);
+  }, 3200);
 }
 
 async function openIndexPage(view = 'topics') {
@@ -33,20 +40,29 @@ async function openIndexPage(view = 'topics') {
   window.close();
 }
 
-function renderSummary(index) {
+function renderSummary(index, memReport, sysMem) {
   const { summary, categories } = index;
   elWindows.textContent = String(summary.totalWindows);
   elTabs.textContent = String(summary.totalTabs);
-  elCategories.textContent = String(summary.totalCategories);
+  elRamActive.textContent = String(memReport.summary.activeInRamCount);
   elDuplicates.textContent = String(summary.duplicateTabsCount);
   btnStatDups.classList.toggle('has-dups', summary.duplicateTabsCount > 0);
+
+  if (sysMem) {
+    elRamVal.textContent = `${formatBytes(sysMem.usedBytes)} / ${formatBytes(sysMem.totalBytes)} (${sysMem.usedPercent}%)`;
+    elRamFill.style.width = `${Math.min(100, sysMem.usedPercent)}%`;
+    elRamFill.classList.toggle('warn', sysMem.usedPercent >= 70 && sysMem.usedPercent < 85);
+    elRamFill.classList.toggle('critical', sysMem.usedPercent >= 85);
+  } else {
+    elRamMini.style.display = 'none';
+  }
 
   if (categories.length === 0) {
     elCatList.innerHTML = '<li class="empty-msg">No hay otras pestañas abiertas para catalogar.</li>';
     return;
   }
 
-  const top = categories.slice(0, 8);
+  const top = categories.slice(0, 6);
   elCatList.innerHTML = top
     .map(
       (cat) => `<li class="cat-row">
@@ -59,12 +75,13 @@ function renderSummary(index) {
     .join('');
 }
 
-async function init() {
+async function refreshPopup() {
   try {
-    const [windows, customRules, prefs] = await Promise.all([
+    const [windows, customRules, prefs, sysMem] = await Promise.all([
       scanAllWindows(),
       getCustomRules(),
       getPreferences(),
+      getSystemMemoryInfo(),
     ]);
 
     currentIndex = buildTabIndex(windows, {
@@ -73,15 +90,41 @@ async function init() {
       ignoreHash: prefs.ignoreHash,
       sortCategoriesBy: prefs.sortCategoriesBy,
     });
+    currentMemoryReport = buildMemoryReport(currentIndex, { idleThresholdMinutes: 30 });
 
-    renderSummary(currentIndex);
+    renderSummary(currentIndex, currentMemoryReport, sysMem);
   } catch (err) {
     elCatList.innerHTML = `<li class="empty-msg">Error al leer pestañas: ${escapeHtml(err.message)}</li>`;
   }
 }
 
 btnOpenIndex.addEventListener('click', () => openIndexPage('topics'));
+btnOpenMemory.addEventListener('click', () => openIndexPage('memory'));
+btnStatRam.addEventListener('click', () => openIndexPage('memory'));
+btnOpenBookmarks.addEventListener('click', () => openIndexPage('bookmarks'));
 btnStatDups.addEventListener('click', () => openIndexPage('duplicates'));
+
+btnDiscardIdle.addEventListener('click', async () => {
+  if (!currentMemoryReport) return;
+  btnDiscardIdle.disabled = true;
+  try {
+    const thirtyMinMs = 30 * 60 * 1000;
+    const ids = currentMemoryReport.tabs
+      .filter((t) => t.memory.canDiscard && (t.memory.idleMs == null || t.memory.idleMs >= thirtyMinMs))
+      .map((t) => t.id);
+    const res = await discardTabs(ids, { skipPinned: true, skipAudible: true });
+    await refreshPopup();
+    showToast(
+      res.discardedCount > 0
+        ? `💤 ${res.discardedCount} pestañas hibernadas.`
+        : 'No había pestañas inactivas (> 30 min) para hibernar.'
+    );
+  } catch (err) {
+    showToast(`Error al hibernar: ${err.message}`);
+  } finally {
+    btnDiscardIdle.disabled = false;
+  }
+});
 
 btnCopyMd.addEventListener('click', async () => {
   if (!currentIndex) return;
@@ -94,27 +137,4 @@ btnCopyMd.addEventListener('click', async () => {
   }
 });
 
-btnSaveSnapshot.addEventListener('click', async () => {
-  if (!currentIndex) return;
-  try {
-    const snap = await saveSnapshot(currentIndex);
-    showToast(`Snapshot guardado: "${snap.name}"`);
-  } catch (err) {
-    showToast(`Error al guardar snapshot: ${err.message}`);
-  }
-});
-
-btnGroupChrome.addEventListener('click', async () => {
-  if (!currentIndex) return;
-  btnGroupChrome.disabled = true;
-  try {
-    const res = await groupTabsByCategory(currentIndex);
-    showToast(`${res.groupsCreated} grupos creados (${res.groupedTabs} pestañas).`);
-  } catch (err) {
-    showToast(`Error al agrupar: ${err.message}`);
-  } finally {
-    btnGroupChrome.disabled = false;
-  }
-});
-
-init();
+refreshPopup();

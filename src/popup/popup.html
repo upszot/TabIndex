@@ -13,7 +13,7 @@
         <img src="../../assets/icons/icon-32.png" alt="" width="24" height="24" />
         <div>
           <h1>TabIndex</h1>
-          <p class="subtitle">Índice temático de pestañas</p>
+          <p class="subtitle">Índice temático y gestor de RAM</p>
         </div>
       </div>
       <span class="shortcut" title="Atajo de teclado">Alt+Shift+O</span>
@@ -28,14 +28,24 @@
         <span class="stat-value" id="stat-tabs">—</span>
         <span class="stat-label">Pestañas</span>
       </div>
-      <div class="stat-card">
-        <span class="stat-value" id="stat-categories">—</span>
-        <span class="stat-label">Temas</span>
-      </div>
+      <button class="stat-card stat-card-btn" id="btn-stat-ram" type="button" title="Ver ranking de consumo RAM">
+        <span class="stat-value" id="stat-ram-active">—</span>
+        <span class="stat-label">En RAM</span>
+      </button>
       <button class="stat-card stat-card-btn" id="btn-stat-dups" type="button" title="Ver duplicadas">
         <span class="stat-value" id="stat-duplicates">—</span>
         <span class="stat-label">Duplicadas</span>
       </button>
+    </section>
+
+    <section class="ram-mini" id="ram-mini" aria-label="Memoria del equipo">
+      <div class="ram-mini-row">
+        <span class="ram-mini-label">RAM del equipo</span>
+        <span class="ram-mini-val" id="ram-mini-val">—</span>
+      </div>
+      <div class="ram-mini-track">
+        <div class="ram-mini-fill" id="ram-mini-fill" style="width:0%"></div>
+      </div>
     </section>
 
     <section class="top-categories">
@@ -49,15 +59,18 @@
       <button id="btn-open-index" class="btn btn-primary" type="button">
         Abrir Índice Completo
       </button>
-      <div class="quick-grid">
+      <div class="quick-grid-2">
+        <button id="btn-open-memory" class="btn btn-secondary" type="button" title="Ver pestañas que más RAM consumen">
+          ⚡ Ranking RAM
+        </button>
+        <button id="btn-open-bookmarks" class="btn btn-secondary" type="button" title="Guardar índice en Favoritos y cerrar pestañas">
+          ⭐ A Favoritos
+        </button>
+        <button id="btn-discard-idle" class="btn btn-secondary" type="button" title="Hibernar pestañas inactivas (> 30 min) sin cerrarlas">
+          💤 Hibernar inactivas
+        </button>
         <button id="btn-copy-md" class="btn btn-secondary" type="button" title="Copiar índice en Markdown">
           📋 Copiar MD
-        </button>
-        <button id="btn-save-snapshot" class="btn btn-secondary" type="button" title="Guardar instantánea actual">
-          📸 Snapshot
-        </button>
-        <button id="btn-group-chrome" class="btn btn-secondary" type="button" title="Crear Tab Groups en Chrome">
-          🗂️ Agrupar
         </button>
       </div>
     </section>

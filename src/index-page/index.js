@@ -1,21 +1,37 @@
 import {
+  getBookmarkRootFolders,
+  saveIndexToBookmarks,
+} from '../chrome/bookmarks-service.js';
+import {
+  addTabsToChromeReadingList,
+  isChromeReadingListAvailable,
+} from '../chrome/reading-list-service.js';
+import {
   addCustomRule,
+  addTabsToReadLater,
+  clearReadLaterReadItems,
   deleteCustomRule,
+  deleteReadLaterItem,
   deleteSnapshot,
   getAIConfig,
   getCustomRules,
   getPreferences,
+  getReadLaterItems,
   getSnapshots,
   renameSnapshot,
   saveAIConfig,
   savePreferences,
   saveSnapshot,
+  setReadLaterStatus,
   toggleCustomRule,
 } from '../chrome/storage-service.js';
 import {
   closeTabs,
+  closeTabsSafely,
+  discardTabs,
   ensureHostPermission,
   focusTab,
+  getSystemMemoryInfo,
   groupTabsByCategory,
   openUrl,
   openUrlsInNewWindow,
@@ -26,16 +42,24 @@ import { AI_PROVIDERS, classifyTabsWithAI } from '../core/ai-classifier.js';
 import { DEFAULT_TAXONOMY } from '../core/default-taxonomy.js';
 import { exportToHtml, exportToJson, exportToMarkdown } from '../core/exporters.js';
 import { buildTabIndex, filterIndex } from '../core/index-builder.js';
-import { escapeHtml } from '../core/url-utils.js';
+import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
+import { escapeHtml, normalizeText } from '../core/url-utils.js';
 
 // --- Estado global de la página ---
 const state = {
-  view: 'topics', // 'topics' | 'duplicates' | 'snapshots'
+  view: 'topics', // 'topics' | 'memory' | 'readlater' | 'duplicates' | 'snapshots'
   rawWindows: [],
   liveIndex: null,
-  activeSnapshot: null, // cuando el usuario inspecciona un snapshot histórico
+  memoryReport: null,
+  systemMemory: null,
+  activeSnapshot: null,
   customRules: [],
   snapshots: [],
+  readLaterItems: [],
+  readLaterFilter: 'pending', // 'pending' | 'read' | 'all'
+  memorySortBy: 'impact', // 'impact' | 'memory' | 'idle'
+  memoryHideDiscarded: false,
+  bookmarkScopeCategoryIds: null, // null = todo el índice activo, o [catId]
   aiConfig: null,
   aiOverrides: null,
   aiMeta: null,
@@ -47,11 +71,15 @@ const state = {
   collapsedCategories: new Set(),
 };
 
+const VALID_VIEWS = ['topics', 'memory', 'readlater', 'duplicates', 'snapshots'];
+
 // --- Referencias DOM ---
 const dom = {
   modeIndicator: document.getElementById('mode-indicator'),
   navButtons: Array.from(document.querySelectorAll('.nav-btn')),
   navCountTabs: document.getElementById('nav-count-tabs'),
+  navCountRam: document.getElementById('nav-count-ram'),
+  navCountReadLater: document.getElementById('nav-count-readlater'),
   navCountDups: document.getElementById('nav-count-dups'),
   navCountSnaps: document.getElementById('nav-count-snaps'),
   tocList: document.getElementById('toc-list'),
@@ -64,6 +92,7 @@ const dom = {
 
   btnRescan: document.getElementById('btn-rescan'),
   btnAiRefine: document.getElementById('btn-ai-refine'),
+  btnOpenBookmarks: document.getElementById('btn-open-bookmarks'),
   dropdownGroup: document.getElementById('dropdown-group'),
   btnGroupMenu: document.getElementById('btn-group-menu'),
   actionGroupTabs: document.getElementById('action-group-tabs'),
@@ -83,9 +112,13 @@ const dom = {
   mTabs: document.getElementById('m-tabs'),
   mCategories: document.getElementById('m-categories'),
   mDuplicates: document.getElementById('m-duplicates'),
+  mRamActive: document.getElementById('m-ram-active'),
   mUpdated: document.getElementById('m-updated'),
 
+  // Vistas
   viewTopics: document.getElementById('view-topics'),
+  viewMemory: document.getElementById('view-memory'),
+  viewReadLater: document.getElementById('view-readlater'),
   viewDuplicates: document.getElementById('view-duplicates'),
   viewSnapshots: document.getElementById('view-snapshots'),
   topicsContainer: document.getElementById('topics-container'),
@@ -94,6 +127,40 @@ const dom = {
   dedupModeSelect: document.getElementById('dedup-mode-select'),
   btnCloseAllDups: document.getElementById('btn-close-all-dups'),
   btnNewSnapshotFromView: document.getElementById('btn-new-snapshot-from-view'),
+
+  // Memoria y RAM
+  memorySortSelect: document.getElementById('memory-sort-select'),
+  memoryHideDiscarded: document.getElementById('memory-hide-discarded'),
+  systemMemoryCard: document.getElementById('system-memory-card'),
+  btnDiscardIdle: document.getElementById('btn-discard-idle'),
+  btnDiscardAll: document.getElementById('btn-discard-all'),
+  btnReadLaterOld: document.getElementById('btn-readlater-old'),
+  btnBookmarkAndCloseAll: document.getElementById('btn-bookmark-and-close-all'),
+  memoryListContainer: document.getElementById('memory-list-container'),
+
+  // Leer más tarde
+  rlFilterButtons: Array.from(document.querySelectorAll('[data-rl-filter]')),
+  btnSyncChromeRl: document.getElementById('btn-sync-chrome-rl'),
+  btnClearRlRead: document.getElementById('btn-clear-rl-read'),
+  readLaterContainer: document.getElementById('readlater-container'),
+
+  // Modal Favoritos
+  modalBookmarks: document.getElementById('modal-bookmarks'),
+  btnCloseBookmarksModal: document.getElementById('btn-close-bookmarks-modal'),
+  btnCancelBookmarks: document.getElementById('btn-cancel-bookmarks'),
+  formSaveBookmarks: document.getElementById('form-save-bookmarks'),
+  bookmarksScopeSummary: document.getElementById('bookmarks-scope-summary'),
+  bmModeRadios: Array.from(document.querySelectorAll('input[name="bookmark-mode"]')),
+  bmParentFolder: document.getElementById('bm-parent-folder'),
+  bmRootName: document.getElementById('bm-root-name'),
+  bmSessionNameWrap: document.getElementById('bm-session-name-wrap'),
+  bmSessionName: document.getElementById('bm-session-name'),
+  bmCloseTabs: document.getElementById('bm-close-tabs'),
+  bmKeepPinnedWrap: document.getElementById('bm-keep-pinned-wrap'),
+  bmKeepPinned: document.getElementById('bm-keep-pinned'),
+  bmSyncRlWrap: document.getElementById('bm-sync-rl-wrap'),
+  bmSyncReadingList: document.getElementById('bm-sync-reading-list'),
+  btnSubmitBookmarks: document.getElementById('btn-submit-bookmarks'),
 
   // Modal settings
   modalSettings: document.getElementById('modal-settings'),
@@ -137,7 +204,7 @@ function showToast(message, isError = false) {
   dom.toastContainer.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 3800);
+  }, 4200);
 }
 
 function formatDate(iso) {
@@ -176,6 +243,11 @@ function closeAllDropdowns() {
   dom.dropdownGroup.classList.remove('open');
 }
 
+function formatEstimatedTotal(mb) {
+  if (mb >= 1024) return `~${(mb / 1024).toFixed(1)} GB`;
+  return `~${mb} MB`;
+}
+
 // --- Construcción y escaneo ---
 
 function rebuildLiveIndex() {
@@ -186,12 +258,18 @@ function rebuildLiveIndex() {
     ignoreHash: state.preferences.ignoreHash,
     sortCategoriesBy: state.preferences.sortCategoriesBy,
   });
+
+  state.memoryReport = buildMemoryReport(state.liveIndex, {
+    sortBy: state.memorySortBy,
+  });
 }
 
 async function scanAndRefresh(showFeedback = false) {
   dom.btnRescan.disabled = true;
   try {
-    state.rawWindows = await scanAllWindows();
+    const [windows, sysMem] = await Promise.all([scanAllWindows(), getSystemMemoryInfo()]);
+    state.rawWindows = windows;
+    state.systemMemory = sysMem;
     rebuildLiveIndex();
     renderAll();
     if (showFeedback) {
@@ -204,6 +282,45 @@ async function scanAndRefresh(showFeedback = false) {
   } finally {
     dom.btnRescan.disabled = false;
   }
+}
+
+/**
+ * Envía pestañas a la bandeja "Leer más tarde" y cierra las pestañas guardadas para liberar RAM.
+ */
+async function sendTabsToReadLaterAndClose(tabs, options = {}) {
+  const { skipPinned = true, alsoClose = true } = options;
+  const httpTabs = (tabs || []).filter((t) => /^https?:\/\//i.test(t.url || ''));
+  if (httpTabs.length === 0) {
+    showToast('No hay pestañas web (http/https) para enviar a Leer más tarde.');
+    return;
+  }
+
+  const res = await addTabsToReadLater(httpTabs);
+  state.readLaterItems = res.items;
+
+  let rlSyncText = '';
+  if (state.preferences.syncChromeReadingList && isChromeReadingListAvailable()) {
+    try {
+      const rlRes = await addTabsToChromeReadingList(httpTabs);
+      if (rlRes.addedCount > 0) rlSyncText = ` · +${rlRes.addedCount} en Reading List`;
+    } catch {
+      // No bloquear el flujo principal si Chrome Reading List falla
+    }
+  }
+
+  let closedText = '';
+  if (alsoClose) {
+    const closeRes = await closeTabsSafely(
+      httpTabs.map((t) => t.id),
+      { skipPinned }
+    );
+    closedText = ` y ${closeRes.closedCount} ${closeRes.closedCount === 1 ? 'pestaña cerrada' : 'pestañas cerradas'}`;
+  }
+
+  await scanAndRefresh(false);
+  showToast(
+    `📥 ${res.addedCount} guardadas en Leer más tarde${closedText}${rlSyncText}.`
+  );
 }
 
 // --- Renderizado ---
@@ -273,6 +390,11 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
     : 'Motor local';
 
   dom.navCountTabs.textContent = String(state.liveIndex?.summary?.totalTabs ?? 0);
+  const activeRamCount = state.memoryReport?.summary?.activeInRamCount ?? 0;
+  dom.navCountRam.textContent = String(activeRamCount);
+  const unreadCount = state.readLaterItems.filter((i) => !i.read).length;
+  dom.navCountReadLater.textContent = String(unreadCount);
+
   const dupCount = state.liveIndex?.summary?.duplicateTabsCount ?? 0;
   dom.navCountDups.textContent = String(dupCount);
   dom.navCountDups.classList.toggle('has-items', dupCount > 0);
@@ -285,11 +407,12 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
       : String(summary.totalTabs);
   dom.mCategories.textContent = String(filtered.filteredSummary.visibleCategories);
   dom.mDuplicates.textContent = String(summary.duplicateTabsCount);
+  dom.mRamActive.textContent = String(activeRamCount);
   dom.mUpdated.textContent = `Actualizado: ${formatDate(activeIndex.generatedAt)}`;
 
-  dom.sidebarMeta.textContent = `${summary.totalTabs} pestañas · ${summary.totalWindows} ventanas`;
+  const sysPct = state.systemMemory ? ` · RAM ${state.systemMemory.usedPercent}%` : '';
+  dom.sidebarMeta.textContent = `${summary.totalTabs} pestañas · ${summary.totalWindows} ventanas${sysPct}`;
 
-  // TOC en barra lateral
   if (filtered.categories.length === 0) {
     dom.tocList.innerHTML = '<li class="summary-mini" style="padding:8px">Sin temas que mostrar</li>';
   } else {
@@ -306,7 +429,6 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
       .join('');
   }
 
-  // Actualizar texto del botón colapsar/expandir
   const allCollapsed =
     filtered.categories.length > 0 &&
     filtered.categories.every((c) => state.collapsedCategories.has(c.id));
@@ -353,13 +475,22 @@ function renderTopicsView(filtered) {
 
           const badges = [];
           if (tab.pinned) badges.push('<span class="chip" title="Pestaña fijada">📌</span>');
+          if (tab.discarded) badges.push('<span class="chip" title="Hibernada (0 MB RAM)">💤</span>');
+          if (tab.audible) badges.push('<span class="chip" title="Reproduciendo audio">🔊</span>');
           if (tab.isDuplicate) badges.push('<span class="chip chip-dup" title="URL duplicada">Duplicada</span>');
           if (tab.windowIncognito) badges.push('<span class="chip">Incógnito</span>');
           badges.push(`<span class="chip" title="Ventana ${tab.windowNumber}">V${tab.windowNumber}</span>`);
 
+          const canDiscard = !tab.active && !tab.discarded;
           const rowActions = isSnapshotMode
             ? `<button class="icon-mini-btn" data-open-url="${escapeHtml(tab.url)}" type="button" title="Abrir en pestaña nueva">↗</button>`
-            : `<button class="icon-mini-btn" data-quick-rule-domain="${escapeHtml(tab.cleanHostname)}" data-quick-rule-cat="${escapeHtml(cat.name)}" type="button" title="Crear regla para este dominio">🏷️</button>
+            : `${
+                canDiscard
+                  ? `<button class="icon-mini-btn" data-discard-tab="${tab.id}" type="button" title="Hibernar pestaña (liberar RAM sin cerrar)">💤</button>`
+                  : ''
+              }
+               <button class="icon-mini-btn" data-readlater-tab="${tab.id}" type="button" title="Enviar a Leer más tarde y cerrar">📥</button>
+               <button class="icon-mini-btn" data-quick-rule-domain="${escapeHtml(tab.cleanHostname)}" data-quick-rule-cat="${escapeHtml(cat.name)}" type="button" title="Crear regla para este dominio">🏷️</button>
                <button class="icon-mini-btn danger" data-close-tab="${tab.id}" type="button" title="Cerrar pestaña en Chrome">✕</button>`;
 
           return `<li class="tab-row">
@@ -374,9 +505,10 @@ function renderTopicsView(filtered) {
         })
         .join('');
 
-      const snapshotOpenBtn = isSnapshotMode
+      const headerActions = isSnapshotMode
         ? `<button class="btn btn-secondary btn-sm" data-restore-category="${escapeHtml(cat.id)}" type="button">Abrir tema</button>`
-        : '';
+        : `<button class="btn btn-secondary btn-sm" data-bookmark-category="${escapeHtml(cat.id)}" type="button" title="Guardar este tema en Favoritos">⭐</button>
+           <button class="btn btn-secondary btn-sm" data-readlater-category="${escapeHtml(cat.id)}" type="button" title="Enviar este tema a Leer más tarde y cerrar">📥</button>`;
 
       return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}">
         <header class="cat-header" data-toggle-cat="${escapeHtml(cat.id)}" style="border-left: 4px solid ${escapeHtml(cat.accentHex)}">
@@ -386,7 +518,7 @@ function renderTopicsView(filtered) {
           </div>
           <div class="cat-header-right">
             <span class="cat-meta-text">${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}</span>
-            ${snapshotOpenBtn}
+            ${headerActions}
             <span class="pill">${cat.tabCount}</span>
           </div>
         </header>
@@ -396,6 +528,232 @@ function renderTopicsView(filtered) {
     .join('');
 
   attachFaviconFallbacks(dom.topicsContainer);
+}
+
+function renderMemoryView() {
+  const report = state.memoryReport;
+  if (!report) return;
+
+  dom.memorySortSelect.value = state.memorySortBy;
+  dom.memoryHideDiscarded.checked = state.memoryHideDiscarded;
+
+  // 1. Tarjeta de RAM del sistema + resumen
+  const sys = state.systemMemory;
+  const barClass =
+    sys && sys.usedPercent >= 85 ? 'critical' : sys && sys.usedPercent >= 70 ? 'warn' : '';
+  const sysBarHtml = sys
+    ? `<div class="ram-bar-header">
+         <span class="ram-bar-title">Memoria RAM del sistema (en tiempo real)</span>
+         <span class="ram-bar-numbers">${escapeHtml(formatBytes(sys.usedBytes))} / ${escapeHtml(
+        formatBytes(sys.totalBytes)
+      )} usados (${sys.usedPercent}%) · ${escapeHtml(formatBytes(sys.availableBytes))} libres</span>
+       </div>
+       <div class="ram-progress-track">
+         <div class="ram-progress-fill ${barClass}" style="width:${Math.min(100, sys.usedPercent)}%"></div>
+       </div>`
+    : `<div class="ram-bar-header"><span class="ram-bar-title">Estado de memoria de tus pestañas</span></div>`;
+
+  const s = report.summary;
+  dom.systemMemoryCard.innerHTML = `
+    ${sysBarHtml}
+    <div class="ram-stats-grid">
+      <div class="ram-stat-box">
+        <div class="ram-stat-value">${s.activeInRamCount}</div>
+        <div class="ram-stat-label">Activas en RAM</div>
+      </div>
+      <div class="ram-stat-box">
+        <div class="ram-stat-value">${s.discardedCount}</div>
+        <div class="ram-stat-label">Hibernadas (0 MB)</div>
+      </div>
+      <div class="ram-stat-box">
+        <div class="ram-stat-value">${escapeHtml(formatEstimatedTotal(s.estimatedTotalMB))}</div>
+        <div class="ram-stat-label">Consumo estimado pestañas</div>
+      </div>
+      <div class="ram-stat-box">
+        <div class="ram-stat-value">${s.idleOverThresholdCount}</div>
+        <div class="ram-stat-label">Inactivas &gt; 1 hora en RAM</div>
+      </div>
+    </div>
+    <p class="ram-disclaimer">
+      ℹ️ La barra superior muestra la RAM real del sistema. Como Chrome estable no expone MB exactos por proceso a extensiones, el peso por pestaña es una estimación basada en su estado real (activa/hibernada/audio), perfil del sitio y tiempo sin usar. Para ver procesos del SO pulsa <strong>Shift + Esc</strong> en Chrome.
+    </p>
+  `;
+
+  // Habilitar/deshabilitar botones masivos
+  dom.btnDiscardIdle.disabled = s.idleOverThresholdCount === 0;
+  dom.btnDiscardIdle.textContent = `💤 Hibernar inactivas (> 1 h) (${s.idleOverThresholdCount})`;
+  dom.btnReadLaterOld.disabled = s.idleOver24hCount === 0;
+  dom.btnReadLaterOld.textContent = `📥 Inactivas > 24 h a Leer más tarde (${s.idleOver24hCount})`;
+
+  // 2. Filtrar y renderizar listado ordenado
+  const normQuery = normalizeText(state.filters.query).trim();
+  const winFilter = state.filters.windowId === 'all' ? null : Number(state.filters.windowId);
+
+  const visibleTabs = report.tabs.filter((tab) => {
+    if (state.memoryHideDiscarded && tab.memory.memoryState === 'discarded') return false;
+    if (winFilter !== null && tab.windowId !== winFilter) return false;
+    if (normQuery) {
+      const hay = normalizeText(`${tab.title} ${tab.url} ${tab.category?.categoryName || ''}`);
+      if (!hay.includes(normQuery)) return false;
+    }
+    return true;
+  });
+
+  if (visibleTabs.length === 0) {
+    dom.memoryListContainer.innerHTML = `
+      <div class="empty-state">
+        <h3>No hay pestañas para mostrar con estos filtros</h3>
+        <p>¡Excelente! O no hay coincidencias con tu búsqueda actual.</p>
+      </div>
+    `;
+    return;
+  }
+
+  dom.memoryListContainer.innerHTML = `<ul class="tab-list">${visibleTabs
+    .map((tab) => {
+      const m = tab.memory;
+      const favHtml =
+        tab.favIconUrl && /^https?:|^data:image\//i.test(tab.favIconUrl)
+          ? `<img class="tab-favicon" src="${escapeHtml(tab.favIconUrl)}" alt="" loading="lazy" />`
+          : `<span class="tab-favicon-fallback">🌐</span>`;
+
+      const mbText = m.memoryState === 'discarded' ? '0 MB' : `~${m.estimatedMB} MB`;
+      const stateChipClass =
+        m.memoryState === 'discarded' ? 'chip chip-ok' : m.memoryState === 'frozen' ? 'chip' : 'chip chip-dup';
+
+      return `<li class="tab-row">
+        <span class="ram-pill ram-tier-${escapeHtml(m.tier)}" title="Estimación orientativa (${escapeHtml(m.tierLabel)})">${escapeHtml(mbText)}</span>
+        ${favHtml}
+        <div class="tab-main" data-tab-click="${tab.id}" data-window-id="${tab.windowId}" data-tab-url="${escapeHtml(tab.url)}">
+          <div class="tab-title">${escapeHtml(tab.title)}</div>
+          <div class="tab-url">${escapeHtml(tab.cleanHostname)} · ${escapeHtml(tab.category?.icon || '')} ${escapeHtml(tab.category?.categoryName || '')}</div>
+        </div>
+        <div class="tab-badges">
+          <span class="${stateChipClass}">${escapeHtml(m.memoryStateLabel)}</span>
+          <span class="chip" title="Último acceso">${escapeHtml(m.idleLabel)}</span>
+          ${tab.pinned ? '<span class="chip" title="Fijada">📌</span>' : ''}
+          <span class="chip">V${tab.windowNumber}</span>
+        </div>
+        <div class="tab-row-actions">
+          <button class="btn btn-secondary btn-sm" data-focus-tab="${tab.id}" data-window-id="${tab.windowId}" type="button">Ir</button>
+          <button class="btn btn-secondary btn-sm" data-discard-tab="${tab.id}" type="button" ${
+        m.canDiscard ? '' : 'disabled'
+      } title="Hibernar para liberar RAM sin cerrar">💤</button>
+          <button class="btn btn-secondary btn-sm" data-readlater-tab="${tab.id}" type="button" title="Guardar en Leer más tarde y cerrar">📥</button>
+          <button class="icon-mini-btn danger" data-close-tab="${tab.id}" type="button" title="Cerrar pestaña">✕</button>
+        </div>
+      </li>`;
+    })
+    .join('')}</ul>`;
+
+  attachFaviconFallbacks(dom.memoryListContainer);
+}
+
+function renderReadLaterView() {
+  const items = state.readLaterItems || [];
+  const pendingCount = items.filter((i) => !i.read).length;
+  const readCount = items.length - pendingCount;
+
+  dom.rlFilterButtons.forEach((btn) => {
+    const f = btn.dataset.rlFilter;
+    btn.classList.toggle('active', f === state.readLaterFilter);
+    if (f === 'pending') btn.textContent = `Pendientes (${pendingCount})`;
+    if (f === 'read') btn.textContent = `Leídos (${readCount})`;
+    if (f === 'all') btn.textContent = `Todos (${items.length})`;
+  });
+
+  dom.btnClearRlRead.disabled = readCount === 0;
+  dom.btnSyncChromeRl.disabled = pendingCount === 0 || !isChromeReadingListAvailable();
+
+  const normQuery = normalizeText(state.filters.query).trim();
+  const filtered = items.filter((item) => {
+    if (state.readLaterFilter === 'pending' && item.read) return false;
+    if (state.readLaterFilter === 'read' && !item.read) return false;
+    if (normQuery) {
+      const hay = normalizeText(`${item.title} ${item.url} ${item.categoryName}`);
+      if (!hay.includes(normQuery)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    dom.readLaterContainer.innerHTML = `
+      <div class="empty-state">
+        <h3>${items.length === 0 ? 'Tu bandeja "Leer más tarde" está vacía' : 'Sin artículos en este filtro'}</h3>
+        <p>Usa el botón <strong>📥</strong> en cualquier pestaña o tema para guardarla aquí y cerrarla liberando RAM.</p>
+      </div>
+    `;
+    return;
+  }
+
+  // Agrupar por tema
+  const byCat = new Map();
+  for (const item of filtered) {
+    const key = item.categoryId || 'otros';
+    if (!byCat.has(key)) {
+      byCat.set(key, {
+        id: key,
+        name: item.categoryName || 'Otros / Sin Clasificar',
+        icon: item.categoryIcon || '📁',
+        accentHex: item.categoryAccentHex || '#64748b',
+        items: [],
+      });
+    }
+    byCat.get(key).items.push(item);
+  }
+
+  const groups = Array.from(byCat.values()).sort((a, b) => b.items.length - a.items.length);
+
+  dom.readLaterContainer.innerHTML = groups
+    .map((group) => {
+      const rows = group.items
+        .map((item) => {
+          const favHtml =
+            item.favIconUrl && /^https?:|^data:image\//i.test(item.favIconUrl)
+              ? `<img class="tab-favicon" src="${escapeHtml(item.favIconUrl)}" alt="" loading="lazy" />`
+              : `<span class="tab-favicon-fallback">🌐</span>`;
+
+          return `<li class="tab-row${item.read ? ' rl-item-read' : ''}">
+            ${favHtml}
+            <div class="tab-main" data-rl-open="${escapeHtml(item.id)}" data-rl-url="${escapeHtml(item.url)}">
+              <div class="tab-title">${escapeHtml(item.title)}</div>
+              <div class="tab-url">${escapeHtml(item.url)}</div>
+            </div>
+            <div class="tab-badges">
+              <span class="chip">${escapeHtml(formatDate(item.savedAt))}</span>
+              <span class="chip ${item.read ? 'chip-ok' : 'chip-dup'}">${item.read ? 'Leído' : 'Pendiente'}</span>
+            </div>
+            <div class="tab-row-actions">
+              <button class="btn btn-secondary btn-sm" data-rl-toggle="${escapeHtml(item.id)}" type="button" title="${
+            item.read ? 'Marcar como pendiente' : 'Marcar como leído'
+          }">${item.read ? '↩ Pendiente' : '✓ Leído'}</button>
+              ${
+                isChromeReadingListAvailable()
+                  ? `<button class="icon-mini-btn" data-rl-push-chrome="${escapeHtml(item.id)}" type="button" title="Enviar a la Lista de lectura nativa de Chrome">📖</button>`
+                  : ''
+              }
+              <button class="icon-mini-btn danger" data-rl-delete="${escapeHtml(item.id)}" type="button" title="Eliminar">✕</button>
+            </div>
+          </li>`;
+        })
+        .join('');
+
+      return `<article class="cat-card">
+        <header class="cat-header" style="border-left: 4px solid ${escapeHtml(group.accentHex)}; cursor: default;">
+          <div class="cat-title-wrap">
+            <h2><span>${escapeHtml(group.icon)}</span> ${escapeHtml(group.name)}</h2>
+          </div>
+          <div class="cat-header-right">
+            <button class="btn btn-secondary btn-sm" data-rl-open-group="${escapeHtml(group.id)}" type="button">Abrir tema</button>
+            <span class="pill">${group.items.length}</span>
+          </div>
+        </header>
+        <ul class="tab-list">${rows}</ul>
+      </article>`;
+    })
+    .join('');
+
+  attachFaviconFallbacks(dom.readLaterContainer);
 }
 
 function renderDuplicatesView() {
@@ -522,11 +880,14 @@ function renderRulesList() {
 }
 
 function switchView(viewName) {
+  if (!VALID_VIEWS.includes(viewName)) return;
   state.view = viewName;
   dom.navButtons.forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
   dom.viewTopics.classList.toggle('hidden', viewName !== 'topics');
+  dom.viewMemory.classList.toggle('hidden', viewName !== 'memory');
+  dom.viewReadLater.classList.toggle('hidden', viewName !== 'readlater');
   dom.viewDuplicates.classList.toggle('hidden', viewName !== 'duplicates');
   dom.viewSnapshots.classList.toggle('hidden', viewName !== 'snapshots');
 }
@@ -542,12 +903,93 @@ function renderAll() {
   renderContextBanner();
   renderSidebarAndMetrics(activeIndex, filtered);
   renderTopicsView(filtered);
+  renderMemoryView();
+  renderReadLaterView();
   renderDuplicatesView();
   renderSnapshotsView();
   renderRulesList();
 }
 
-// --- Modales ---
+// --- Modal de Favoritos ---
+
+function updateBookmarkModalDynamicUI() {
+  const selectedMode =
+    dom.bmModeRadios.find((r) => r.checked)?.value || 'merge';
+  dom.bmSessionNameWrap.classList.toggle('hidden', selectedMode !== 'dated');
+
+  const willClose = dom.bmCloseTabs.checked && !state.activeSnapshot;
+  dom.bmKeepPinnedWrap.classList.toggle('hidden', !willClose);
+  dom.btnSubmitBookmarks.textContent = willClose
+    ? '⭐ Guardar en Favoritos y cerrar pestañas'
+    : '⭐ Guardar en Favoritos';
+}
+
+async function openBookmarksModal(options = {}) {
+  const { categoryIds = null, defaultCloseTabs = false } = options;
+  state.bookmarkScopeCategoryIds = categoryIds;
+
+  const active = getActiveIndex();
+  if (!active) return;
+
+  const filtered = filterIndex(active, state.filters);
+  const targetCategories = categoryIds
+    ? active.categories.filter((c) => categoryIds.includes(c.id))
+    : filtered.categories;
+  const totalTabs = targetCategories.reduce((acc, c) => acc + c.tabs.length, 0);
+
+  if (totalTabs === 0) {
+    showToast('No hay pestañas en la selección actual para guardar en Favoritos.');
+    return;
+  }
+
+  const scopeTitle =
+    categoryIds && targetCategories.length === 1
+      ? `Tema: <strong>${escapeHtml(targetCategories[0].icon)} ${escapeHtml(targetCategories[0].name)}</strong>`
+      : state.filters.query || state.filters.windowId !== 'all'
+      ? 'Vista filtrada actual'
+      : state.activeSnapshot
+      ? `Snapshot: <strong>${escapeHtml(state.activeSnapshot.name)}</strong>`
+      : 'Todo el índice abierto';
+
+  dom.bookmarksScopeSummary.innerHTML = `${scopeTitle} · <strong>${totalTabs}</strong> ${
+    totalTabs === 1 ? 'pestaña' : 'pestañas'
+  } en <strong>${targetCategories.length}</strong> ${targetCategories.length === 1 ? 'tema' : 'temas'}.`;
+
+  // Poblar carpetas raíz de Chrome Bookmarks
+  const roots = await getBookmarkRootFolders();
+  dom.bmParentFolder.innerHTML = roots
+    .map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.title)}</option>`)
+    .join('');
+
+  // Preferencias previas
+  const savedMode = state.preferences.bookmarkMode || 'merge';
+  dom.bmModeRadios.forEach((r) => {
+    r.checked = r.value === savedMode;
+  });
+  dom.bmRootName.value = state.preferences.bookmarkRootName || 'TabIndex';
+  dom.bmSessionName.value = `Sesión ${new Intl.DateTimeFormat('es-ES', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(new Date())}`;
+
+  // En modo snapshot no hay pestañas en vivo que cerrar
+  dom.bmCloseTabs.disabled = Boolean(state.activeSnapshot);
+  dom.bmCloseTabs.checked = !state.activeSnapshot && Boolean(defaultCloseTabs);
+  dom.bmKeepPinned.checked = true;
+
+  const rlAvailable = isChromeReadingListAvailable();
+  dom.bmSyncRlWrap.classList.toggle('hidden', !rlAvailable);
+  dom.bmSyncReadingList.checked = rlAvailable && Boolean(state.preferences.syncChromeReadingList);
+
+  updateBookmarkModalDynamicUI();
+  dom.modalBookmarks.classList.remove('hidden');
+}
+
+function closeBookmarksModal() {
+  dom.modalBookmarks.classList.add('hidden');
+}
+
+// --- Modales Settings y Snapshot ---
 
 function openSettingsModal(tab = 'rules', prefill = null) {
   dom.modalSettings.classList.remove('hidden');
@@ -560,7 +1002,6 @@ function openSettingsModal(tab = 'rules', prefill = null) {
     dom.ruleCategory.focus();
   }
 
-  // Cargar valores actuales de IA
   dom.aiProvider.value = state.aiConfig.provider;
   dom.aiModel.value = state.aiConfig.model || AI_PROVIDERS[state.aiConfig.provider].defaultModel;
   dom.aiApikey.value = state.aiConfig.apiKey || '';
@@ -639,6 +1080,14 @@ async function runAIRefinement() {
 
 // --- Eventos ---
 
+function findLiveTabById(tabId) {
+  for (const cat of state.liveIndex?.categories || []) {
+    const found = cat.tabs.find((t) => t.id === tabId);
+    if (found) return found;
+  }
+  return null;
+}
+
 function bindEvents() {
   // Navegación principal
   dom.navButtons.forEach((btn) => {
@@ -688,13 +1137,14 @@ function bindEvents() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Re-escanear e IA
+  // Re-escanear, IA y Favoritos
   dom.btnRescan.addEventListener('click', () => {
     state.activeSnapshot = null;
     scanAndRefresh(true);
   });
 
   dom.btnAiRefine.addEventListener('click', runAIRefinement);
+  dom.btnOpenBookmarks.addEventListener('click', () => openBookmarksModal());
 
   // Dropdowns
   dom.btnGroupMenu.addEventListener('click', (e) => {
@@ -738,7 +1188,7 @@ function bindEvents() {
     }
   });
 
-  // Exportar (usa índice activo: en vivo o snapshot)
+  // Exportar
   const getExportData = () => {
     const active = getActiveIndex();
     const title = state.activeSnapshot
@@ -780,6 +1230,79 @@ function bindEvents() {
     showToast('Archivo JSON descargado.');
   });
 
+  // Modal Favoritos
+  dom.btnCloseBookmarksModal.addEventListener('click', closeBookmarksModal);
+  dom.btnCancelBookmarks.addEventListener('click', closeBookmarksModal);
+  dom.modalBookmarks.addEventListener('click', (e) => {
+    if (e.target === dom.modalBookmarks) closeBookmarksModal();
+  });
+  dom.bmModeRadios.forEach((r) => r.addEventListener('change', updateBookmarkModalDynamicUI));
+  dom.bmCloseTabs.addEventListener('change', updateBookmarkModalDynamicUI);
+
+  dom.formSaveBookmarks.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const active = getActiveIndex();
+    if (!active) return;
+
+    const mode = dom.bmModeRadios.find((r) => r.checked)?.value || 'merge';
+    const parentFolderId = dom.bmParentFolder.value;
+    const rootFolderName = dom.bmRootName.value.trim() || 'TabIndex';
+    const sessionName = dom.bmSessionName.value.trim();
+    const shouldClose = dom.bmCloseTabs.checked && !state.activeSnapshot;
+    const keepPinned = dom.bmKeepPinned.checked;
+    const syncRl = dom.bmSyncReadingList.checked && isChromeReadingListAvailable();
+
+    const sourceIndex = state.bookmarkScopeCategoryIds
+      ? active
+      : filterIndex(active, state.filters);
+
+    dom.btnSubmitBookmarks.disabled = true;
+    try {
+      state.preferences = await savePreferences({
+        bookmarkMode: mode,
+        bookmarkRootName: rootFolderName,
+        syncChromeReadingList: syncRl,
+      });
+
+      const res = await saveIndexToBookmarks(sourceIndex, {
+        mode,
+        parentFolderId,
+        rootFolderName,
+        sessionName,
+        categoryIds: state.bookmarkScopeCategoryIds,
+      });
+
+      let rlNote = '';
+      if (syncRl) {
+        const savedIdSet = new Set(res.savedTabIds);
+        const tabsForRl = sourceIndex.categories
+          .flatMap((c) => c.tabs)
+          .filter((t) => savedIdSet.has(t.id));
+        const rlRes = await addTabsToChromeReadingList(tabsForRl);
+        if (rlRes.addedCount > 0) rlNote = ` · +${rlRes.addedCount} en Reading List`;
+      }
+
+      let closedNote = '';
+      if (shouldClose && res.savedTabIds.length > 0) {
+        const closeRes = await closeTabsSafely(res.savedTabIds, { skipPinned: keepPinned });
+        closedNote = ` · ${closeRes.closedCount} pestañas cerradas`;
+      }
+
+      closeBookmarksModal();
+      await scanAndRefresh(false);
+
+      const dupNote =
+        res.skippedDuplicateCount > 0 ? ` (${res.skippedDuplicateCount} ya existían)` : '';
+      showToast(
+        `⭐ Guardados ${res.createdCount} marcadores en "${res.targetFolderTitle}"${dupNote}${rlNote}${closedNote}.`
+      );
+    } catch (err) {
+      showToast(`Error al guardar en Favoritos: ${err.message}`, true);
+    } finally {
+      dom.btnSubmitBookmarks.disabled = false;
+    }
+  });
+
   // Snapshots modal
   dom.btnSaveSnapshot.addEventListener('click', openSnapshotModal);
   dom.btnNewSnapshotFromView.addEventListener('click', openSnapshotModal);
@@ -807,8 +1330,25 @@ function bindEvents() {
     showToast(`Tema cambiado a: ${labels[next]}`);
   });
 
-  // Interacciones dentro de la lista de temas
+  // --- Interacciones en Vista Índice por tema ---
   dom.topicsContainer.addEventListener('click', async (e) => {
+    const bmCatBtn = e.target.closest('[data-bookmark-category]');
+    if (bmCatBtn) {
+      e.stopPropagation();
+      openBookmarksModal({ categoryIds: [bmCatBtn.dataset.bookmarkCategory] });
+      return;
+    }
+
+    const rlCatBtn = e.target.closest('[data-readlater-category]');
+    if (rlCatBtn) {
+      e.stopPropagation();
+      const cat = state.liveIndex?.categories.find((c) => c.id === rlCatBtn.dataset.readlaterCategory);
+      if (cat) {
+        await sendTabsToReadLaterAndClose(cat.tabs, { skipPinned: true, alsoClose: true });
+      }
+      return;
+    }
+
     const restoreBtn = e.target.closest('[data-restore-category]');
     if (restoreBtn) {
       e.stopPropagation();
@@ -818,6 +1358,24 @@ function bindEvents() {
         const urls = cat.tabs.map((t) => t.url);
         const created = await openUrlsInNewWindow(urls);
         showToast(created ? `Se abrió "${cat.name}" en una nueva ventana.` : 'No hay URLs http/https para abrir.');
+      }
+      return;
+    }
+
+    const discardBtn = e.target.closest('[data-discard-tab]');
+    if (discardBtn) {
+      const tabId = Number(discardBtn.dataset.discardTab);
+      const res = await discardTabs([tabId], { skipPinned: false, skipAudible: false });
+      await scanAndRefresh(false);
+      showToast(res.discardedCount > 0 ? '💤 Pestaña hibernada (RAM liberada).' : 'No se pudo hibernar esa pestaña.');
+      return;
+    }
+
+    const rlTabBtn = e.target.closest('[data-readlater-tab]');
+    if (rlTabBtn) {
+      const tab = findLiveTabById(Number(rlTabBtn.dataset.readlaterTab));
+      if (tab) {
+        await sendTabsToReadLaterAndClose([tab], { skipPinned: false, alsoClose: true });
       }
       return;
     }
@@ -880,7 +1438,181 @@ function bindEvents() {
     }
   });
 
-  // Interacciones en Duplicados
+  // --- Interacciones en Vista Memoria y RAM ---
+  dom.memorySortSelect.addEventListener('change', () => {
+    state.memorySortBy = dom.memorySortSelect.value;
+    state.memoryReport = buildMemoryReport(state.liveIndex, { sortBy: state.memorySortBy });
+    renderMemoryView();
+  });
+
+  dom.memoryHideDiscarded.addEventListener('change', () => {
+    state.memoryHideDiscarded = dom.memoryHideDiscarded.checked;
+    renderMemoryView();
+  });
+
+  dom.btnDiscardIdle.addEventListener('click', async () => {
+    const thresholdMs = 60 * 60 * 1000;
+    const ids = (state.memoryReport?.tabs || [])
+      .filter((t) => t.memory.canDiscard && t.memory.idleMs != null && t.memory.idleMs >= thresholdMs)
+      .map((t) => t.id);
+    const res = await discardTabs(ids, { skipPinned: true, skipAudible: true });
+    await scanAndRefresh(false);
+    showToast(`💤 ${res.discardedCount} pestañas inactivas hibernadas.`);
+  });
+
+  dom.btnDiscardAll.addEventListener('click', async () => {
+    const ids = (state.memoryReport?.tabs || [])
+      .filter((t) => t.memory.canDiscard)
+      .map((t) => t.id);
+    const res = await discardTabs(ids, { skipPinned: true, skipAudible: true });
+    await scanAndRefresh(false);
+    showToast(
+      `💤 ${res.discardedCount} pestañas hibernadas${
+        res.skippedCount > 0 ? ` (${res.skippedCount} activas/fijadas/con audio conservadas)` : ''
+      }.`
+    );
+  });
+
+  dom.btnReadLaterOld.addEventListener('click', async () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const oldTabs = (state.memoryReport?.tabs || []).filter(
+      (t) => !t.pinned && t.memory.idleMs != null && t.memory.idleMs >= dayMs
+    );
+    await sendTabsToReadLaterAndClose(oldTabs, { skipPinned: true, alsoClose: true });
+  });
+
+  dom.btnBookmarkAndCloseAll.addEventListener('click', () => {
+    openBookmarksModal({ defaultCloseTabs: true });
+  });
+
+  dom.memoryListContainer.addEventListener('click', async (e) => {
+    const discardBtn = e.target.closest('[data-discard-tab]');
+    if (discardBtn) {
+      const tabId = Number(discardBtn.dataset.discardTab);
+      const res = await discardTabs([tabId], { skipPinned: false, skipAudible: false });
+      await scanAndRefresh(false);
+      showToast(res.discardedCount > 0 ? '💤 Pestaña hibernada.' : 'No se pudo hibernar esta pestaña.');
+      return;
+    }
+
+    const rlBtn = e.target.closest('[data-readlater-tab]');
+    if (rlBtn) {
+      const tab = findLiveTabById(Number(rlBtn.dataset.readlaterTab));
+      if (tab) {
+        await sendTabsToReadLaterAndClose([tab], { skipPinned: false, alsoClose: true });
+      }
+      return;
+    }
+
+    const closeBtn = e.target.closest('[data-close-tab]');
+    if (closeBtn) {
+      await closeTabs([Number(closeBtn.dataset.closeTab)]);
+      await scanAndRefresh(false);
+      showToast('Pestaña cerrada.');
+      return;
+    }
+
+    const focusEl = e.target.closest('[data-focus-tab], [data-tab-click]');
+    if (focusEl) {
+      const tabId = Number(focusEl.dataset.focusTab || focusEl.dataset.tabClick);
+      const winId = Number(focusEl.dataset.windowId);
+      try {
+        await focusTab(tabId, winId);
+      } catch {
+        showToast('La pestaña ya no está abierta. Re-escaneando...', true);
+        await scanAndRefresh(false);
+      }
+    }
+  });
+
+  // --- Interacciones en Vista Leer más tarde ---
+  dom.rlFilterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.readLaterFilter = btn.dataset.rlFilter;
+      renderReadLaterView();
+    });
+  });
+
+  dom.btnClearRlRead.addEventListener('click', async () => {
+    state.readLaterItems = await clearReadLaterReadItems();
+    renderAll();
+    showToast('Artículos leídos eliminados de la bandeja.');
+  });
+
+  dom.btnSyncChromeRl.addEventListener('click', async () => {
+    const pending = state.readLaterItems.filter((i) => !i.read);
+    try {
+      const res = await addTabsToChromeReadingList(pending);
+      showToast(
+        `📖 ${res.addedCount} enviados a la Lista de lectura de Chrome${
+          res.skippedExistingCount > 0 ? ` (${res.skippedExistingCount} ya estaban)` : ''
+        }.`
+      );
+    } catch (err) {
+      showToast(`Error con Chrome Reading List: ${err.message}`, true);
+    }
+  });
+
+  dom.readLaterContainer.addEventListener('click', async (e) => {
+    const openGroupBtn = e.target.closest('[data-rl-open-group]');
+    if (openGroupBtn) {
+      const catId = openGroupBtn.dataset.rlOpenGroup;
+      const urls = state.readLaterItems
+        .filter((i) => (i.categoryId || 'otros') === catId && (state.readLaterFilter !== 'pending' || !i.read))
+        .map((i) => i.url);
+      const created = await openUrlsInNewWindow(urls);
+      showToast(created ? 'Se abrió el tema en una ventana nueva.' : 'No hay enlaces para abrir.');
+      return;
+    }
+
+    const toggleBtn = e.target.closest('[data-rl-toggle]');
+    if (toggleBtn) {
+      const id = toggleBtn.dataset.rlToggle;
+      const item = state.readLaterItems.find((i) => i.id === id);
+      if (item) {
+        state.readLaterItems = await setReadLaterStatus(id, !item.read);
+        renderAll();
+      }
+      return;
+    }
+
+    const pushChromeBtn = e.target.closest('[data-rl-push-chrome]');
+    if (pushChromeBtn) {
+      const item = state.readLaterItems.find((i) => i.id === pushChromeBtn.dataset.rlPushChrome);
+      if (item) {
+        try {
+          const res = await addTabsToChromeReadingList([item]);
+          showToast(
+            res.addedCount > 0
+              ? '📖 Enviado a la Lista de lectura nativa de Chrome.'
+              : 'Ese enlace ya estaba en la Lista de lectura de Chrome.'
+          );
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-rl-delete]');
+    if (delBtn) {
+      state.readLaterItems = await deleteReadLaterItem(delBtn.dataset.rlDelete);
+      renderAll();
+      showToast('Eliminado de Leer más tarde.');
+      return;
+    }
+
+    const openEl = e.target.closest('[data-rl-open]');
+    if (openEl) {
+      const id = openEl.dataset.rlOpen;
+      const url = openEl.dataset.rlUrl;
+      await openUrl(url);
+      state.readLaterItems = await setReadLaterStatus(id, true);
+      renderAll();
+    }
+  });
+
+  // --- Interacciones en Duplicados ---
   dom.dedupModeSelect.addEventListener('change', async () => {
     state.preferences = await savePreferences({ dedupMode: dom.dedupModeSelect.value });
     rebuildLiveIndex();
@@ -924,7 +1656,7 @@ function bindEvents() {
     }
   });
 
-  // Interacciones en Snapshots
+  // --- Interacciones en Snapshots ---
   dom.snapshotsContainer.addEventListener('click', async (e) => {
     const viewBtn = e.target.closest('[data-snap-view]');
     if (viewBtn) {
@@ -988,7 +1720,7 @@ function bindEvents() {
     }
   });
 
-  // Modal de configuración
+  // --- Modal de configuración ---
   dom.btnOpenSettings.addEventListener('click', () => openSettingsModal('rules'));
   dom.btnCloseSettings.addEventListener('click', closeSettingsModal);
   dom.modalSettings.addEventListener('click', (e) => {
@@ -1075,14 +1807,18 @@ function bindEvents() {
     await runAIRefinement();
   });
 
-  // Mensajes desde Service Worker (por ejemplo re-enfocar y refrescar)
+  // Mensajes desde Service Worker / Popup
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'TABINDEX_REFRESH') {
-      if (msg.view && ['topics', 'duplicates', 'snapshots'].includes(msg.view)) {
-        switchView(msg.view);
-      }
       state.activeSnapshot = null;
-      scanAndRefresh(false);
+      scanAndRefresh(false).then(() => {
+        if (msg.view === 'bookmarks') {
+          switchView('topics');
+          openBookmarksModal();
+        } else if (msg.view && VALID_VIEWS.includes(msg.view)) {
+          switchView(msg.view);
+        }
+      });
     }
   });
 }
@@ -1090,33 +1826,37 @@ function bindEvents() {
 // --- Inicialización ---
 
 async function init() {
-  // Poblar sugerencias de categorías para reglas personalizadas
   dom.taxonomySuggestions.innerHTML = DEFAULT_TAXONOMY.map(
     (c) => `<option value="${escapeHtml(c.name)}"></option>`
   ).join('');
 
-  const [customRules, snapshots, aiConfig, preferences] = await Promise.all([
+  const [customRules, snapshots, readLaterItems, aiConfig, preferences] = await Promise.all([
     getCustomRules(),
     getSnapshots(),
+    getReadLaterItems(),
     getAIConfig(),
     getPreferences(),
   ]);
 
   state.customRules = customRules;
   state.snapshots = snapshots;
+  state.readLaterItems = readLaterItems;
   state.aiConfig = aiConfig;
   state.preferences = preferences;
 
   applyTheme(preferences.theme);
   bindEvents();
 
-  // Respetar hash inicial (#duplicates, #snapshots)
   const initialHash = decodeURIComponent(window.location.hash.replace(/^#/, ''));
-  if (['topics', 'duplicates', 'snapshots'].includes(initialHash)) {
+  if (VALID_VIEWS.includes(initialHash)) {
     switchView(initialHash);
   }
 
   await scanAndRefresh(false);
+
+  if (initialHash === 'bookmarks') {
+    openBookmarksModal();
+  }
 }
 
 init();
