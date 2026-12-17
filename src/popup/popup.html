@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TabIndex</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <img src="../../assets/icons/icon-32.png" alt="" width="24" height="24" />
+        <div>
+          <h1>TabIndex</h1>
+          <p class="subtitle">Índice temático de pestañas</p>
+        </div>
+      </div>
+      <span class="shortcut" title="Atajo de teclado">Alt+Shift+O</span>
+    </header>
+
+    <section class="stats-grid" aria-label="Resumen actual">
+      <div class="stat-card">
+        <span class="stat-value" id="stat-windows">—</span>
+        <span class="stat-label">Ventanas</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="stat-tabs">—</span>
+        <span class="stat-label">Pestañas</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="stat-categories">—</span>
+        <span class="stat-label">Temas</span>
+      </div>
+      <button class="stat-card stat-card-btn" id="btn-stat-dups" type="button" title="Ver duplicadas">
+        <span class="stat-value" id="stat-duplicates">—</span>
+        <span class="stat-label">Duplicadas</span>
+      </button>
+    </section>
+
+    <section class="top-categories">
+      <div class="section-title">Temas principales</div>
+      <ul class="cat-list" id="cat-list">
+        <li class="empty-msg">Analizando pestañas abiertas...</li>
+      </ul>
+    </section>
+
+    <section class="actions">
+      <button id="btn-open-index" class="btn btn-primary" type="button">
+        Abrir Índice Completo
+      </button>
+      <div class="quick-grid">
+        <button id="btn-copy-md" class="btn btn-secondary" type="button" title="Copiar índice en Markdown">
+          📋 Copiar MD
+        </button>
+        <button id="btn-save-snapshot" class="btn btn-secondary" type="button" title="Guardar instantánea actual">
+          📸 Snapshot
+        </button>
+        <button id="btn-group-chrome" class="btn btn-secondary" type="button" title="Crear Tab Groups en Chrome">
+          🗂️ Agrupar
+        </button>
+      </div>
+    </section>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

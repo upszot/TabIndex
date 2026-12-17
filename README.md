@@ -1,0 +1,40 @@
+# TabIndex — Índice Temático de Pestañas para Chrome
+
+Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que analiza todas las ventanas y pestañas abiertas, las cataloga automáticamente por tema y genera un **índice interactivo, navegable y exportable**.
+
+## Funcionalidades
+
+- **Escaneo multi-ventana**: lee todas las ventanas y pestañas abiertas de Chrome (excluyendo la propia página de TabIndex).
+- **Clasificación híbrida por tema**:
+  - **Motor local instantáneo y 100% privado** basado en dominios, palabras clave (español/inglés) en ruta y título, y **reglas personalizadas editables** con máxima prioridad.
+  - **Refinamiento opcional con IA** (Google Gemini u OpenAI) con API key guardada únicamente en `chrome.storage.local` y sanitización de query params por defecto.
+- **Índice interactivo en página completa + popup rápido**:
+  - Tabla de contenidos lateral por tema con conteos y búsqueda en tiempo real.
+  - Clic en cualquier enlace para **saltar directamente a esa ventana y pestaña** en Chrome.
+  - Filtro por ventana y ordenamiento por cantidad de pestañas o alfabético.
+- **Gestor de duplicados**: detecta URLs repetidas (modo normalizado ignorando `utm_*`, `#hash` y `/` final, o modo URL exacta) y permite cerrar todas las copias sobrantes con un clic.
+- **Snapshots (instantáneas)**: guarda sesiones completas localmente para inspeccionarlas, reabrir temas completos o exportarlas en cualquier momento.
+- **Chrome Tab Groups automáticos**: agrupa y colorea tus pestañas reales por tema dentro de cada ventana (y permite desagrupar en un clic).
+- **Exportación**: copia o descarga el índice en **Markdown (`.md`)**, **HTML navegable autocontenido con buscador offline (`.html`)** o **JSON (`.json`)**.
+
+## Instalación en Chrome
+
+1. Abre Chrome y entra en `chrome://extensions`.
+2. Activa el interruptor **Modo de desarrollador** (esquina superior derecha).
+3. Haz clic en **Cargar descomprimida** (*Load unpacked*).
+4. Selecciona esta carpeta:
+   `/datos/repogit/programacion/chrome-extension`
+5. (Opcional) Fija **TabIndex** en la barra de herramientas desde el icono de rompecabezas de Chrome.
+6. (Opcional) Si deseas incluir ventanas de incógnito en el escaneo, abre **Detalles** en la tarjeta de TabIndex dentro de `chrome://extensions` y activa **Permitir en modo incógnito**.
+
+## Atajo de teclado
+
+- **`Alt + Shift + O`**: abre o enfoca directamente el índice completo de pestañas (editable en `chrome://extensions/shortcuts`).
+
+## Pruebas automatizadas
+
+Requiere Node.js (sin dependencias externas):
+
+```bash
+npm test
+```

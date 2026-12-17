@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TabIndex — Índice Temático de Pestañas</title>
+  <link rel="stylesheet" href="index.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra lateral: Navegación + Tabla de contenidos -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="../../assets/icons/icon-32.png" alt="" width="28" height="28" />
+        <div>
+          <h1>TabIndex</h1>
+          <span class="brand-sub" id="mode-indicator">Motor local</span>
+        </div>
+      </div>
+
+      <nav class="nav-views" aria-label="Vistas principales">
+        <button class="nav-btn active" data-view="topics" type="button">
+          <span>📑 Índice por tema</span>
+          <span class="pill" id="nav-count-tabs">0</span>
+        </button>
+        <button class="nav-btn" data-view="duplicates" type="button">
+          <span>🔁 Duplicados</span>
+          <span class="pill pill-warn" id="nav-count-dups">0</span>
+        </button>
+        <button class="nav-btn" data-view="snapshots" type="button">
+          <span>📸 Snapshots</span>
+          <span class="pill" id="nav-count-snaps">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section-header">
+        <span>Temas detectados</span>
+        <button id="btn-toggle-collapse" class="text-btn" type="button">Colapsar todo</button>
+      </div>
+      <ul class="toc-list" id="toc-list"></ul>
+
+      <div class="sidebar-footer">
+        <div class="summary-mini" id="sidebar-meta">Escaneando ventanas...</div>
+      </div>
+    </aside>
+
+    <!-- Contenido principal -->
+    <div class="main-area">
+      <!-- Barra superior de herramientas -->
+      <header class="topbar">
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Buscar por título, URL, dominio o tema..."
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="filters-wrap">
+          <select id="window-filter" aria-label="Filtrar por ventana">
+            <option value="all">Todas las ventanas</option>
+          </select>
+          <select id="sort-select" aria-label="Ordenar temas">
+            <option value="count">Más pestañas primero</option>
+            <option value="alpha">Orden alfabético (A-Z)</option>
+          </select>
+        </div>
+
+        <div class="actions-wrap">
+          <button id="btn-rescan" class="btn btn-secondary" type="button" title="Volver a escanear todas las ventanas">
+            ↻ Re-escanear
+          </button>
+          <button id="btn-ai-refine" class="btn btn-ai" type="button" title="Refinar temas con IA opcional">
+            ✨ IA
+          </button>
+
+          <div class="dropdown" id="dropdown-group">
+            <button id="btn-group-menu" class="btn btn-secondary" type="button" title="Organizar pestañas reales en Chrome Tab Groups">
+              🗂️ Tab Groups ▾
+            </button>
+            <div class="dropdown-menu">
+              <button id="action-group-tabs" class="dropdown-item" type="button">
+                Agrupar pestañas por tema
+              </button>
+              <button id="action-ungroup-tabs" class="dropdown-item" type="button">
+                Desagrupar todas las pestañas
+              </button>
+            </div>
+          </div>
+
+          <button id="btn-save-snapshot" class="btn btn-secondary" type="button" title="Guardar una instantánea del índice actual">
+            📸 Snapshot
+          </button>
+
+          <div class="dropdown" id="dropdown-export">
+            <button id="btn-export-menu" class="btn btn-primary" type="button">
+              ⬇ Exportar ▾
+            </button>
+            <div class="dropdown-menu">
+              <button id="export-copy-md" class="dropdown-item" type="button">📋 Copiar Markdown</button>
+              <button id="export-download-md" class="dropdown-item" type="button">📝 Descargar Markdown (.md)</button>
+              <button id="export-download-html" class="dropdown-item" type="button">🌐 Descargar HTML navegable (.html)</button>
+              <button id="export-download-json" class="dropdown-item" type="button">📦 Descargar JSON (.json)</button>
+            </div>
+          </div>
+
+          <button id="btn-open-settings" class="btn btn-icon" type="button" title="Reglas personalizadas y configuración de IA">
+            ⚙️
+          </button>
+          <button id="btn-theme-toggle" class="btn btn-icon" type="button" title="Cambiar tema claro/oscuro">
+            🌓
+          </button>
+        </div>
+      </header>
+
+      <!-- Banner contextual (Snapshot activo o IA activa) -->
+      <div id="context-banner" class="context-banner hidden"></div>
+
+      <!-- Barra de resumen numérico -->
+      <section class="metrics-bar" id="metrics-bar" aria-label="Estadísticas">
+        <div class="metric-item"><strong id="m-windows">0</strong> ventanas</div>
+        <div class="metric-item"><strong id="m-tabs">0</strong> pestañas</div>
+        <div class="metric-item"><strong id="m-categories">0</strong> temas</div>
+        <div class="metric-item"><strong id="m-duplicates">0</strong> copias duplicadas</div>
+        <div class="metric-item metric-right" id="m-updated"></div>
+      </section>
+
+      <!-- Vistas dinámicas -->
+      <main class="content">
+        <!-- Vista 1: Índice temático -->
+        <section id="view-topics" class="view-section">
+          <div id="topics-container" class="topics-container"></div>
+        </section>
+
+        <!-- Vista 2: Duplicados -->
+        <section id="view-duplicates" class="view-section hidden">
+          <div class="section-toolbar">
+            <div>
+              <h2>Pestañas duplicadas</h2>
+              <p class="section-desc">Detecta URLs repetidas entre todas tus ventanas y cierra las copias sobrantes con un clic.</p>
+            </div>
+            <div class="dup-controls">
+              <select id="dedup-mode-select" aria-label="Modo de detección de duplicados">
+                <option value="normalized">Normalizada (ignora utm_*, #hash, / final)</option>
+                <option value="exact">URL exacta</option>
+              </select>
+              <button id="btn-close-all-dups" class="btn btn-danger" type="button" disabled>
+                Cerrar todas las copias duplicadas
+              </button>
+            </div>
+          </div>
+          <div id="duplicates-container" class="duplicates-container"></div>
+        </section>
+
+        <!-- Vista 3: Snapshots -->
+        <section id="view-snapshots" class="view-section hidden">
+          <div class="section-toolbar">
+            <div>
+              <h2>Snapshots guardados</h2>
+              <p class="section-desc">Instantáneas de tus sesiones guardadas localmente para consultar, reabrir o exportar después.</p>
+            </div>
+            <button id="btn-new-snapshot-from-view" class="btn btn-primary" type="button">
+              + Guardar sesión actual
+            </button>
+          </div>
+          <div id="snapshots-container" class="snapshots-container"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Reglas personalizadas y Configuración de IA -->
+  <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <h2 id="modal-settings-title">Configuración de TabIndex</h2>
+        <button id="btn-close-settings" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+
+      <div class="modal-tabs">
+        <button class="modal-tab active" data-modal-tab="rules" type="button">🏷️ Reglas personalizadas</button>
+        <button class="modal-tab" data-modal-tab="ai" type="button">✨ IA opcional</button>
+      </div>
+
+      <!-- Tab Reglas -->
+      <div class="modal-body" id="modal-tab-rules">
+        <p class="helper-text">
+          Las reglas personalizadas tienen máxima prioridad sobre la clasificación automática. Puedes asignar a un tema existente o escribir uno nuevo.
+        </p>
+
+        <form id="form-add-rule" class="rule-form">
+          <div class="form-row">
+            <label>
+              Coincidir por
+              <select id="rule-match-type">
+                <option value="domain">Dominio (ej. github.com)</option>
+                <option value="url">URL contiene</option>
+                <option value="title">Título contiene</option>
+                <option value="regex">Expresión regular</option>
+              </select>
+            </label>
+            <label class="grow">
+              Patrón
+              <input id="rule-pattern" type="text" placeholder="ej. intranet.miempresa.com" required />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="grow">
+              Tema destino
+              <input id="rule-category" type="text" list="taxonomy-suggestions" placeholder="Ej. Trabajo y Productividad o Cliente X" required />
+              <datalist id="taxonomy-suggestions"></datalist>
+            </label>
+            <label>
+              Color TabGroup
+              <select id="rule-color">
+                <option value="">Automático</option>
+                <option value="blue">Azul</option>
+                <option value="purple">Violeta</option>
+                <option value="cyan">Cian</option>
+                <option value="green">Verde</option>
+                <option value="yellow">Amarillo</option>
+                <option value="orange">Naranja</option>
+                <option value="red">Rojo</option>
+                <option value="pink">Rosa</option>
+                <option value="grey">Gris</option>
+              </select>
+            </label>
+            <div class="form-submit-wrap">
+              <button class="btn btn-primary" type="submit">Agregar regla</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="rules-list-wrap">
+          <h3>Reglas activas</h3>
+          <ul id="rules-list" class="rules-list"></ul>
+        </div>
+      </div>
+
+      <!-- Tab IA -->
+      <div class="modal-body hidden" id="modal-tab-ai">
+        <p class="helper-text">
+          Opcional: usa Gemini u OpenAI para agrupar tus pestañas con mayor precisión semántica. Tu API key se guarda solo localmente en este navegador (<code>chrome.storage.local</code>).
+        </p>
+
+        <form id="form-ai-config" class="ai-form">
+          <div class="form-row">
+            <label>
+              Proveedor
+              <select id="ai-provider">
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+              </select>
+            </label>
+            <label class="grow">
+              Modelo
+              <input id="ai-model" type="text" placeholder="gemini-2.5-flash" />
+            </label>
+          </div>
+
+          <label class="full-width">
+            API Key
+            <div class="password-wrap">
+              <input id="ai-apikey" type="password" placeholder="Pega aquí tu API key..." autocomplete="off" />
+              <button id="btn-toggle-apikey" class="btn btn-secondary" type="button">Mostrar</button>
+            </div>
+          </label>
+
+          <label class="checkbox-row">
+            <input id="ai-strip-query" type="checkbox" checked />
+            <span>Sanitizar URLs antes de enviar (elimina query params como <code>?token=...</code>)</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input id="ai-include-internal" type="checkbox" />
+            <span>Incluir páginas internas del navegador (<code>chrome://</code>, <code>file://</code>)</span>
+          </label>
+
+          <div class="modal-footer-actions">
+            <button class="btn btn-primary" type="submit">Guardar configuración IA</button>
+            <button id="btn-save-and-run-ai" class="btn btn-ai" type="button">Guardar y refinar ahora</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Guardar Snapshot -->
+  <div id="modal-snapshot" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-snapshot-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <h2 id="modal-snapshot-title">Guardar Snapshot</h2>
+        <button id="btn-close-snapshot-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-save-snapshot" class="modal-body">
+        <label class="full-width">
+          Nombre de la instantánea
+          <input id="snapshot-name-input" type="text" placeholder="Ej. Investigación proyecto Chrome" />
+        </label>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-snapshot" class="btn btn-secondary" type="button">Cancelar</button>
+          <button class="btn btn-primary" type="submit">Guardar Snapshot</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast global -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="index.js"></script>
+</body>
+</html>
