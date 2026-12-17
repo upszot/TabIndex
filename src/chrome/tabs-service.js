@@ -605,3 +605,163 @@ export async function restoreSavedGroup(savedGroup, options = {}) {
     groupId,
   };
 }
+
+/**
+ * Aplica una propuesta de re-análisis directamente sobre los Chrome Tab Groups,
+ * afectando ÚNICAMENTE a las pestañas de los grupos seleccionados (los no tildados no se tocan).
+ * Reutiliza automáticamente cualquier Chrome Tab Group existente con el mismo nombre en la ventana destino.
+ *
+ * @param {Array<{ name: string, tabGroupColor: string, tabs: Array<object> }>} proposedGroups
+ * @param {{ consolidateAcrossWindows?: boolean, collapseGroups?: boolean, skipPinned?: boolean }} [options]
+ */
+export async function applyReanalysisInChrome(proposedGroups = [], options = {}) {
+  const {
+    consolidateAcrossWindows = false,
+    collapseGroups = false,
+    skipPinned = true,
+  } = options;
+
+  const extensionId = chrome.runtime.id;
+  const [liveTabs, existingGroups] = await Promise.all([
+    chrome.tabs.query({}),
+    getChromeTabGroups(),
+  ]);
+
+  const liveById = new Map();
+  const windowIncognitoMap = new Map();
+  for (const t of liveTabs) {
+    windowIncognitoMap.set(t.windowId, Boolean(t.incognito));
+    const url = t.url || t.pendingUrl || '';
+    if (!isOwnExtensionUrl(url, extensionId)) {
+      liveById.set(t.id, t);
+    }
+  }
+
+  // Mapa mutable de grupos existentes por ventana y título en minúsculas para evitar duplicar grupos
+  const existingByWinAndTitle = new Map();
+  const keyFor = (winId, title) => `${winId}::${String(title || '').trim().toLowerCase()}`;
+  for (const g of existingGroups) {
+    if (g.title && g.title.trim()) {
+      existingByWinAndTitle.set(keyFor(g.windowId, g.title), g.id);
+    }
+  }
+
+  let groupsAffected = 0;
+  let tabsProcessed = 0;
+  let skippedPinned = 0;
+  const movedDedupKeys = [];
+
+  async function assignToGroupInWindow(windowId, tabIds, groupName, color) {
+    if (tabIds.length === 0) return;
+    const validColor = VALID_TAB_GROUP_COLORS.includes(color) ? color : 'grey';
+    const lookupKey = keyFor(windowId, groupName);
+    const existingGroupId = existingByWinAndTitle.get(lookupKey);
+
+    let groupId;
+    if (typeof existingGroupId === 'number') {
+      try {
+        groupId = await chrome.tabs.group({ groupId: existingGroupId, tabIds });
+      } catch {
+        // Si el grupo previo desapareció al vaciarse sus pestañas, creamos uno nuevo
+        groupId = await chrome.tabs.group({ tabIds, createProperties: { windowId } });
+      }
+    } else {
+      groupId = await chrome.tabs.group({ tabIds, createProperties: { windowId } });
+    }
+
+    await chrome.tabGroups.update(groupId, {
+      title: groupName,
+      color: validColor,
+      collapsed: Boolean(collapseGroups),
+    });
+
+    existingByWinAndTitle.set(lookupKey, groupId);
+    groupsAffected += 1;
+    tabsProcessed += tabIds.length;
+  }
+
+  for (const group of proposedGroups) {
+    const groupName = String(group.name || '').trim() || 'Sin nombre';
+    const color = group.tabGroupColor || 'grey';
+    const eligibleLiveTabs = [];
+
+    for (const tab of group.tabs || []) {
+      const live = liveById.get(tab.id);
+      if (!live) continue;
+      if (skipPinned && live.pinned) {
+        skippedPinned += 1;
+        continue;
+      }
+      eligibleLiveTabs.push(live);
+      if (tab.dedupKey) movedDedupKeys.push(tab.dedupKey);
+    }
+
+    if (eligibleLiveTabs.length === 0) continue;
+
+    if (consolidateAcrossWindows) {
+      // Separar normal vs incógnito para respetar límites de Chrome
+      const byIncognito = new Map();
+      for (const live of eligibleLiveTabs) {
+        const inc = Boolean(live.incognito);
+        if (!byIncognito.has(inc)) byIncognito.set(inc, []);
+        byIncognito.get(inc).push(live);
+      }
+
+      for (const [isIncognito, tabsInMode] of byIncognito.entries()) {
+        // 1) Preferir una ventana que ya tenga un grupo con ese mismo nombre
+        let targetWindowId = null;
+        for (const g of existingGroups) {
+          if (
+            g.title &&
+            g.title.trim().toLowerCase() === groupName.toLowerCase() &&
+            Boolean(windowIncognitoMap.get(g.windowId)) === isIncognito
+          ) {
+            targetWindowId = g.windowId;
+            break;
+          }
+        }
+
+        // 2) Si no existe, elegir la ventana que ya concentra más pestañas de este grupo
+        if (targetWindowId == null) {
+          const counts = new Map();
+          for (const t of tabsInMode) {
+            counts.set(t.windowId, (counts.get(t.windowId) || 0) + 1);
+          }
+          let maxCount = 0;
+          for (const [winId, count] of counts.entries()) {
+            if (count > maxCount) {
+              maxCount = count;
+              targetWindowId = winId;
+            }
+          }
+        }
+
+        const toMove = tabsInMode.filter((t) => t.windowId !== targetWindowId).map((t) => t.id);
+        if (toMove.length > 0) {
+          await chrome.tabs.move(toMove, { windowId: targetWindowId, index: -1 });
+        }
+
+        const tabIds = tabsInMode.map((t) => t.id);
+        await assignToGroupInWindow(targetWindowId, tabIds, groupName, color);
+      }
+    } else {
+      // Modo por ventana (no mueve pestañas entre ventanas)
+      const byWin = new Map();
+      for (const live of eligibleLiveTabs) {
+        if (!byWin.has(live.windowId)) byWin.set(live.windowId, []);
+        byWin.get(live.windowId).push(live.id);
+      }
+
+      for (const [winId, tabIds] of byWin.entries()) {
+        await assignToGroupInWindow(winId, tabIds, groupName, color);
+      }
+    }
+  }
+
+  return {
+    groupsAffected,
+    tabsProcessed,
+    skippedPinned,
+    movedDedupKeys,
+  };
+}
