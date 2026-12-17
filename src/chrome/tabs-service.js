@@ -1,4 +1,5 @@
 import { VALID_TAB_GROUP_COLORS } from '../core/default-taxonomy.js';
+import { isRestorableUrl } from '../core/saved-groups.js';
 import { isOwnExtensionUrl } from '../core/url-utils.js';
 
 /**
@@ -533,5 +534,74 @@ export async function applyWindowPlan(plan, options = {}) {
     skippedPinned,
     skippedIncognito,
     movedDedupKeys,
+  };
+}
+
+/**
+ * Restaura un grupo guardado abriendo todas sus pestañas y agrupándolas automáticamente
+ * en un Chrome Tab Group con su nombre y color originales (en la ventana actual o en ventana nueva).
+ */
+export async function restoreSavedGroup(savedGroup, options = {}) {
+  const {
+    inNewWindow = false,
+    createTabGroup = true,
+    collapsed = false,
+  } = options;
+
+  const urls = (savedGroup?.tabs || [])
+    .map((t) => (t.url || '').trim())
+    .filter((u) => isRestorableUrl(u));
+
+  if (urls.length === 0) {
+    throw new Error('Este grupo guardado no tiene URLs válidas para restaurar.');
+  }
+
+  const color = VALID_TAB_GROUP_COLORS.includes(savedGroup.tabGroupColor)
+    ? savedGroup.tabGroupColor
+    : 'blue';
+
+  let targetWindowId;
+  let tabIds = [];
+
+  if (inNewWindow) {
+    const win = await chrome.windows.create({ url: urls, focused: true });
+    targetWindowId = win.id;
+    tabIds = (win.tabs || []).map((t) => t.id).filter((id) => typeof id === 'number');
+    if (tabIds.length === 0) {
+      const queried = await chrome.tabs.query({ windowId: win.id });
+      tabIds = queried.map((t) => t.id);
+    }
+  } else {
+    const currentWin = await chrome.windows.getCurrent();
+    targetWindowId = currentWin.id;
+    for (const url of urls) {
+      const created = await chrome.tabs.create({
+        windowId: targetWindowId,
+        url,
+        active: false,
+      });
+      if (typeof created.id === 'number') {
+        tabIds.push(created.id);
+      }
+    }
+  }
+
+  let groupId = null;
+  if (createTabGroup && tabIds.length > 0) {
+    groupId = await chrome.tabs.group({
+      tabIds,
+      createProperties: { windowId: targetWindowId },
+    });
+    await chrome.tabGroups.update(groupId, {
+      title: savedGroup.name || 'Grupo restaurado',
+      color,
+      collapsed: Boolean(collapsed),
+    });
+  }
+
+  return {
+    restoredCount: tabIds.length,
+    windowId: targetWindowId,
+    groupId,
   };
 }

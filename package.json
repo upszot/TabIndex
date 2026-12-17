@@ -1,6 +1,6 @@
 {
   "name": "tabindex-chrome-extension",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "description": "Extensión de Chrome (Manifest V3) para catalogar y generar un índice temático de todas las ventanas y pestañas abiertas.",
