@@ -12,6 +12,17 @@ Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que anal
   - Tabla de contenidos lateral por tema con conteos y búsqueda en tiempo real.
   - Clic en cualquier enlace para **saltar directamente a esa ventana y pestaña** en Chrome.
   - Filtro por ventana y ordenamiento por cantidad de pestañas o alfabético.
+- **Gestor de memoria RAM e inactividad (`⚡ Memoria y RAM`)**:
+  - Muestra la **RAM real del equipo** (`chrome.system.memory`) y diferencia pestañas **activas en RAM**, **congeladas** e **hibernadas (`0 MB`)**.
+  - Ordena tus pestañas por mayor impacto en RAM (peso estimado del sitio + tiempo sin usar `lastAccessed`).
+  - Permite **hibernar pestañas sin cerrarlas** (`chrome.tabs.discard`) de forma individual o masiva (ej. inactivas > 1 hora) para liberar memoria al instante.
+- **Exportar a Favoritos (Bookmarks) + Archivar y cerrar (`⭐ Favoritos`)**:
+  - Guarda el índice completo o un tema específico en Favoritos de Chrome respetando las carpetas ordenadas por tema.
+  - Dos modos: **carpetas fijas `TabIndex/<Tema>`** (fusiona evitando duplicados) o **carpeta fechada por sesión (`TabIndex/<Fecha>/<Tema>`)**.
+  - Opción en un clic para **cerrar las pestañas guardadas** (conservando fijadas) y sincronizar con la **Lista de lectura nativa de Chrome**.
+- **Bandeja "Leer más tarde" (`📥 Leer más tarde`)**:
+  - Envía cualquier pestaña o tema completo a tu bandeja local organizada por tema y cierra las pestañas (**0 MB de RAM**).
+  - Filtra por *Pendientes / Leídos*, marca como leído al abrir y sincroniza opcionalmente con **Chrome Reading List** (`chrome.readingList`).
 - **Gestor de duplicados**: detecta URLs repetidas (modo normalizado ignorando `utm_*`, `#hash` y `/` final, o modo URL exacta) y permite cerrar todas las copias sobrantes con un clic.
 - **Snapshots (instantáneas)**: guarda sesiones completas localmente para inspeccionarlas, reabrir temas completos o exportarlas en cualquier momento.
 - **Chrome Tab Groups automáticos**: agrupa y colorea tus pestañas reales por tema dentro de cada ventana (y permite desagrupar en un clic).
