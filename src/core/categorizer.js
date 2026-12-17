@@ -111,8 +111,8 @@ function matchesCustomRule(rule, tab, parsedUrl) {
 
 /**
  * Clasifica una pestaña individual respetando este orden de prioridad:
- * 1) Grupo manual existente en Chrome Tab Groups (si `respectChromeTabGroups` está activo)
- * 2) Reasignación manual de esa URL hecha por el usuario en TabIndex
+ * 1) Reasignación manual directa (Drag & Drop / Mover) hecha por el usuario en TabIndex
+ * 2) Grupo manual existente en Chrome Tab Groups (si `respectChromeTabGroups` está activo)
  * 3) Reglas personalizadas del usuario (dominio / URL / título / regex)
  * 4) Regla especial para URLs internas del navegador (chrome://, file://, etc.)
  * 5) Motor heurístico ponderado por dominio + ruta URL + título
@@ -130,7 +130,49 @@ export function categorizeTab(tab, options = {}) {
 
   const parsedUrl = parseSafeUrl(tab.url || '');
 
-  // 1. Grupo manual existente en Chrome (ej. "PERT")
+  // 1. Reasignación manual directa hecha por el usuario para esta URL (Drag & Drop o Mover)
+  if (manualTabAssignments) {
+    const key = dedupKey || normalizeUrlForDedup(tab.url || '');
+    const assigned =
+      manualTabAssignments instanceof Map
+        ? manualTabAssignments.get(key)
+        : manualTabAssignments[key];
+    if (assigned) {
+      if (
+        typeof assigned === 'object' &&
+        typeof assigned.categoryId === 'string' &&
+        assigned.categoryId.startsWith('chrome-group:')
+      ) {
+        const groupTitle = String(assigned.categoryName || '').trim() || 'Grupo Chrome';
+        const visual = getVisualStyleForCategoryName(groupTitle, assigned.color || null);
+        return {
+          categoryId: assigned.categoryId,
+          categoryName: groupTitle,
+          icon: assigned.icon || '🗂️',
+          tabGroupColor: visual.tabGroupColor,
+          accentHex: visual.accentHex,
+          confidence: 1,
+          score: 250,
+          fromChromeGroup: true,
+          isManualAssignment: true,
+          matchedBy: `Asignación manual a grupo (${groupTitle})`,
+        };
+      }
+
+      const target =
+        typeof assigned === 'string' ? assigned : assigned.categoryId || assigned.categoryName;
+      const meta = resolveCategoryMeta(target, taxonomy, assigned.color || null);
+      return {
+        ...meta,
+        confidence: 1,
+        score: 250,
+        isManualAssignment: true,
+        matchedBy: 'Asignación manual de pestaña',
+      };
+    }
+  }
+
+  // 2. Grupo manual existente en Chrome (ej. "PERT")
   if (respectChromeTabGroups && typeof tab.groupId === 'number' && tab.groupId !== -1) {
     const groupsMap = toChromeGroupsMap(chromeTabGroups);
     const chromeGroup = groupsMap.get(tab.groupId);
@@ -148,26 +190,6 @@ export function categorizeTab(tab, options = {}) {
         fromChromeGroup: true,
         chromeGroupId: chromeGroup.id,
         matchedBy: `Grupo manual de Chrome (${groupTitle})`,
-      };
-    }
-  }
-
-  // 2. Reasignación manual directa hecha por el usuario para esta URL
-  if (manualTabAssignments) {
-    const key = dedupKey || normalizeUrlForDedup(tab.url || '');
-    const assigned =
-      manualTabAssignments instanceof Map
-        ? manualTabAssignments.get(key)
-        : manualTabAssignments[key];
-    if (assigned) {
-      const target = typeof assigned === 'string' ? assigned : assigned.categoryId || assigned.categoryName;
-      const meta = resolveCategoryMeta(target, taxonomy, assigned.color || null);
-      return {
-        ...meta,
-        confidence: 1,
-        score: 150,
-        isManualAssignment: true,
-        matchedBy: 'Asignación manual de pestaña',
       };
     }
   }
