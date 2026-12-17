@@ -3,10 +3,12 @@
  * snapshots históricos, configuración de IA y preferencias de interfaz.
  */
 
-import { normalizeUrlForDedup } from '../core/url-utils.js';
+import { normalizeUrlForDedup, slugify } from '../core/url-utils.js';
 
 const STORAGE_KEYS = {
   CUSTOM_RULES: 'tabindex_custom_rules',
+  CUSTOM_TOPICS: 'tabindex_custom_topics',
+  MANUAL_ASSIGNMENTS: 'tabindex_manual_assignments',
   SNAPSHOTS: 'tabindex_snapshots',
   AI_CONFIG: 'tabindex_ai_config',
   PREFERENCES: 'tabindex_preferences',
@@ -32,6 +34,9 @@ export const DEFAULT_PREFERENCES = {
   bookmarkMode: 'merge', // 'merge' | 'dated'
   bookmarkRootName: 'TabIndex',
   syncChromeReadingList: false,
+  respectChromeTabGroups: true,
+  groupPreserveExisting: true,
+  groupConsolidateWindows: false,
 };
 
 function generateId(prefix) {
@@ -250,5 +255,83 @@ export async function clearReadLaterReadItems() {
   const items = await getReadLaterItems();
   const updated = items.filter((item) => !item.read);
   await chrome.storage.local.set({ [STORAGE_KEYS.READ_LATER]: updated });
+  return updated;
+}
+
+// --- Temas personalizados / editados ---
+
+export async function getCustomTopics() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.CUSTOM_TOPICS);
+  return Array.isArray(data[STORAGE_KEYS.CUSTOM_TOPICS]) ? data[STORAGE_KEYS.CUSTOM_TOPICS] : [];
+}
+
+function parseCommaList(value) {
+  if (Array.isArray(value)) return value.map((s) => String(s).trim()).filter(Boolean);
+  return String(value || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Crea o actualiza un tema (puede ser un tema nuevo personalizado o una edición de uno por defecto).
+ */
+export async function upsertCustomTopic(topicInput) {
+  const topics = await getCustomTopics();
+  const name = String(topicInput.name || '').trim();
+  if (!name) throw new Error('El nombre del tema es obligatorio.');
+
+  const id = String(topicInput.id || '').trim() || slugify(name);
+  const record = {
+    id,
+    name,
+    icon: String(topicInput.icon || '🏷️').trim() || '🏷️',
+    tabGroupColor: topicInput.tabGroupColor || 'blue',
+    domains: parseCommaList(topicInput.domains),
+    titleKeywords: parseCommaList(topicInput.titleKeywords),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const idx = topics.findIndex((t) => t.id === id);
+  const updated = idx >= 0 ? topics.map((t, i) => (i === idx ? record : t)) : [record, ...topics];
+  await chrome.storage.local.set({ [STORAGE_KEYS.CUSTOM_TOPICS]: updated });
+  return updated;
+}
+
+export async function deleteCustomTopic(topicId) {
+  const topics = await getCustomTopics();
+  const updated = topics.filter((t) => t.id !== topicId);
+  await chrome.storage.local.set({ [STORAGE_KEYS.CUSTOM_TOPICS]: updated });
+  return updated;
+}
+
+// --- Reasignaciones manuales de pestañas (por URL normalizada) ---
+
+export async function getManualTabAssignments() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.MANUAL_ASSIGNMENTS);
+  const map = data[STORAGE_KEYS.MANUAL_ASSIGNMENTS];
+  return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+}
+
+export async function setManualTabAssignment(dedupKey, categoryNameOrObj) {
+  if (!dedupKey) return getManualTabAssignments();
+  const current = await getManualTabAssignments();
+  const updated = {
+    ...current,
+    [dedupKey]:
+      typeof categoryNameOrObj === 'string'
+        ? { categoryName: categoryNameOrObj.trim() }
+        : categoryNameOrObj,
+  };
+  await chrome.storage.local.set({ [STORAGE_KEYS.MANUAL_ASSIGNMENTS]: updated });
+  return updated;
+}
+
+export async function removeManualTabAssignment(dedupKey) {
+  const current = await getManualTabAssignments();
+  if (!(dedupKey in current)) return current;
+  const updated = { ...current };
+  delete updated[dedupKey];
+  await chrome.storage.local.set({ [STORAGE_KEYS.MANUAL_ASSIGNMENTS]: updated });
   return updated;
 }

@@ -98,3 +98,36 @@ test('buildTabIndex preserva estados de memoria y último acceso de Chrome', () 
   assert.equal(tab.audible, true);
   assert.equal(tab.lastAccessed, ts);
 });
+
+test('buildTabIndex protege grupos manuales de Chrome (PERT) incluso cuando se aplican aiOverrides', () => {
+  const index = buildTabIndex(
+    [
+      {
+        id: 1,
+        tabs: [
+          { id: 10, title: 'Docs PERT', url: 'https://docs.google.com/doc/1', groupId: 77 },
+          { id: 11, title: 'Otra pestaña', url: 'https://example.org/foo', groupId: -1 },
+        ],
+      },
+    ],
+    {
+      chromeTabGroups: [{ id: 77, title: 'PERT', color: 'purple', windowId: 1 }],
+      respectChromeTabGroups: true,
+      aiOverrides: new Map([
+        [10, { categoryName: 'Trabajo Genérico' }],
+        [11, { categoryName: 'Lecturas' }],
+      ]),
+    }
+  );
+
+  const pertCat = index.categories.find((c) => c.name === 'PERT');
+  assert.ok(pertCat);
+  assert.equal(pertCat.isChromeGroup, true);
+  assert.deepEqual(pertCat.chromeGroupIds, [77]);
+  assert.equal(pertCat.tabs[0].id, 10);
+  assert.equal(index.summary.chromeGroupsCount, 1);
+
+  const aiCat = index.categories.find((c) => c.name === 'Lecturas');
+  assert.ok(aiCat);
+  assert.equal(aiCat.tabs[0].id, 11);
+});

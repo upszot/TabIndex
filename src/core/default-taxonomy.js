@@ -650,3 +650,78 @@ export function getVisualStyleForCategoryName(name, preferredColor) {
     accentHex: COLOR_ACCENTS[color],
   };
 }
+
+function mergeUniqueStrings(baseList = [], extraList = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of [...baseList, ...extraList]) {
+    const clean = String(item || '').trim().toLowerCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
+ * Fusiona la taxonomía base con los temas editados o creados por el usuario.
+ * Permite renombrar, cambiar icono/color y sumar dominios/palabras clave a cualquier tema,
+ * así como agregar temas personalizados nuevos.
+ */
+export function mergeTaxonomy(baseTaxonomy = DEFAULT_TAXONOMY, customTopics = []) {
+  const customList = Array.isArray(customTopics) ? customTopics : [];
+  const customById = new Map();
+  const brandNew = [];
+
+  const baseIds = new Set(baseTaxonomy.map((t) => t.id));
+  for (const topic of customList) {
+    if (!topic || !topic.id) continue;
+    if (baseIds.has(topic.id)) {
+      customById.set(topic.id, topic);
+    } else {
+      brandNew.push(topic);
+    }
+  }
+
+  const mergedBase = baseTaxonomy.map((base) => {
+    const override = customById.get(base.id);
+    if (!override) return base;
+    const color = VALID_TAB_GROUP_COLORS.includes(override.tabGroupColor)
+      ? override.tabGroupColor
+      : base.tabGroupColor;
+    return {
+      ...base,
+      name: String(override.name || base.name).trim() || base.name,
+      icon: String(override.icon || base.icon).trim() || base.icon,
+      tabGroupColor: color,
+      accentHex: COLOR_ACCENTS[color] || base.accentHex,
+      domains: mergeUniqueStrings(base.domains, override.domains || []),
+      pathKeywords: mergeUniqueStrings(base.pathKeywords, override.pathKeywords || []),
+      titleKeywords: mergeUniqueStrings(base.titleKeywords, override.titleKeywords || []),
+      isEditedDefault: true,
+    };
+  });
+
+  const formattedCustom = brandNew.map((topic) => {
+    const name = String(topic.name || topic.id).trim();
+    const visual = getVisualStyleForCategoryName(name, topic.tabGroupColor);
+    return {
+      id: topic.id,
+      name,
+      icon: String(topic.icon || '🏷️').trim() || '🏷️',
+      tabGroupColor: visual.tabGroupColor,
+      accentHex: visual.accentHex,
+      domains: mergeUniqueStrings([], topic.domains || []),
+      pathKeywords: mergeUniqueStrings([], topic.pathKeywords || []),
+      titleKeywords: mergeUniqueStrings([], topic.titleKeywords || []),
+      isCustom: true,
+    };
+  });
+
+  // Insertar temas personalizados antes de "sistema" y "otros"
+  const tailIds = new Set(['sistema', 'otros']);
+  const head = mergedBase.filter((c) => !tailIds.has(c.id));
+  const tail = mergedBase.filter((c) => tailIds.has(c.id));
+  return [...head, ...formattedCustom, ...tail];
+}

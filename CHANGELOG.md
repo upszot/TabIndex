@@ -3,6 +3,23 @@
 Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.0.2] - 2026-12-17
+
+### Agregado
+- **Respeto automático de Chrome Tab Groups manuales (ej. `PERT`)**:
+  - TabIndex lee los Tab Groups abiertos en Chrome (`chrome.tabGroups.query`) y conserva las pestañas ya agrupadas manualmente bajo su propio nombre y color, sin reclasificarlas automáticamente ni con IA (configurable desde *Configuración → Temas*).
+  - Badge visual `Grupo Chrome` en las tarjetas correspondientes y edición directa del nombre/color del grupo en vivo en Chrome (`chrome.tabGroups.update`).
+- **Editor de Temas (`⚙️ Configuración → 🎨 Temas`)**:
+  - Permite crear temas nuevos personalizados o editar cualquier tema por defecto (nombre, icono, color de TabGroup, dominios y palabras clave adicionales) y restaurar valores por defecto.
+- **Reasignación manual de pestañas (`↪️`)**:
+  - Modal rápido en cada fila del índice para mover una pestaña a cualquier tema (solo esa URL o creando una regla para todo su dominio).
+- **Modal avanzado de Chrome Tab Groups (`🗂️ Crear Chrome Tab Groups`)**:
+  - Permite elegir entre **mantener cada ventana actual** o **consolidar cada tema en una sola ventana** (ideal para respaldar grupos completos con otra extensión de backup).
+  - Conserva intactos tus grupos manuales existentes (como `PERT`) por defecto, permite colapsar los grupos creados y crear un Tab Group para un solo tema desde el botón `🗂️` de cada tarjeta.
+- Pruebas unitarias adicionales en `tests/categorizer.test.js` y `tests/index-builder.test.js` (30 pruebas en total).
+
+---
+
 ## [1.0.1] - 2026-12-17
 
 ### Agregado
