@@ -1,5 +1,14 @@
-import { DEFAULT_TAXONOMY, getVisualStyleForCategoryName } from './default-taxonomy.js';
-import { isInternalBrowserUrl, normalizeText, parseSafeUrl, slugify } from './url-utils.js';
+import {
+  DEFAULT_TAXONOMY,
+  getVisualStyleForCategoryName,
+} from './default-taxonomy.js';
+import {
+  isInternalBrowserUrl,
+  normalizeText,
+  normalizeUrlForDedup,
+  parseSafeUrl,
+  slugify,
+} from './url-utils.js';
 
 /**
  * Verifica si un hostname coincide exactamente o es subdominio de `ruleDomain`.
@@ -23,16 +32,28 @@ function includesKeyword(haystackNormalized, keyword) {
   return pattern.test(haystackNormalized);
 }
 
+function toChromeGroupsMap(chromeTabGroups) {
+  if (!chromeTabGroups) return new Map();
+  if (chromeTabGroups instanceof Map) return chromeTabGroups;
+  const map = new Map();
+  if (Array.isArray(chromeTabGroups)) {
+    for (const g of chromeTabGroups) {
+      if (g && typeof g.id === 'number') map.set(g.id, g);
+    }
+  }
+  return map;
+}
+
 /**
  * Resuelve metadatos de categoría (reutilizando la taxonomía existente si coincide por id o nombre).
  */
-export function resolveCategoryMeta(categoryName, taxonomy = DEFAULT_TAXONOMY, preferredColor = null) {
-  const trimmed = String(categoryName || '').trim() || 'Otros / Sin Clasificar';
+export function resolveCategoryMeta(categoryNameOrId, taxonomy = DEFAULT_TAXONOMY, preferredColor = null) {
+  const trimmed = String(categoryNameOrId || '').trim() || 'Otros / Sin Clasificar';
   const normalizedName = normalizeText(trimmed);
   const slug = slugify(trimmed);
 
   const existing = taxonomy.find(
-    (cat) => cat.id === slug || normalizeText(cat.name) === normalizedName
+    (cat) => cat.id === trimmed || cat.id === slug || normalizeText(cat.name) === normalizedName
   );
   if (existing) {
     return {
@@ -89,17 +110,69 @@ function matchesCustomRule(rule, tab, parsedUrl) {
 }
 
 /**
- * Clasifica una pestaña individual usando:
- * 1) Reglas personalizadas del usuario (máxima prioridad)
- * 2) Regla especial para URLs internas del navegador (chrome://, file://, etc.)
- * 3) Motor heurístico ponderado por dominio + ruta URL + título
- * 4) Fallback a "Otros / Sin Clasificar"
+ * Clasifica una pestaña individual respetando este orden de prioridad:
+ * 1) Grupo manual existente en Chrome Tab Groups (si `respectChromeTabGroups` está activo)
+ * 2) Reasignación manual de esa URL hecha por el usuario en TabIndex
+ * 3) Reglas personalizadas del usuario (dominio / URL / título / regex)
+ * 4) Regla especial para URLs internas del navegador (chrome://, file://, etc.)
+ * 5) Motor heurístico ponderado por dominio + ruta URL + título
+ * 6) Fallback a "Otros / Sin Clasificar"
  */
 export function categorizeTab(tab, options = {}) {
-  const { customRules = [], taxonomy = DEFAULT_TAXONOMY } = options;
+  const {
+    customRules = [],
+    taxonomy = DEFAULT_TAXONOMY,
+    chromeTabGroups = null,
+    respectChromeTabGroups = true,
+    manualTabAssignments = null,
+    dedupKey = null,
+  } = options;
+
   const parsedUrl = parseSafeUrl(tab.url || '');
 
-  // 1. Reglas personalizadas del usuario
+  // 1. Grupo manual existente en Chrome (ej. "PERT")
+  if (respectChromeTabGroups && typeof tab.groupId === 'number' && tab.groupId !== -1) {
+    const groupsMap = toChromeGroupsMap(chromeTabGroups);
+    const chromeGroup = groupsMap.get(tab.groupId);
+    if (chromeGroup) {
+      const groupTitle = (chromeGroup.title || '').trim() || `Grupo Chrome #${chromeGroup.id}`;
+      const visual = getVisualStyleForCategoryName(groupTitle, chromeGroup.color);
+      return {
+        categoryId: `chrome-group:${slugify(groupTitle)}`,
+        categoryName: groupTitle,
+        icon: '🗂️',
+        tabGroupColor: visual.tabGroupColor,
+        accentHex: visual.accentHex,
+        confidence: 1,
+        score: 200,
+        fromChromeGroup: true,
+        chromeGroupId: chromeGroup.id,
+        matchedBy: `Grupo manual de Chrome (${groupTitle})`,
+      };
+    }
+  }
+
+  // 2. Reasignación manual directa hecha por el usuario para esta URL
+  if (manualTabAssignments) {
+    const key = dedupKey || normalizeUrlForDedup(tab.url || '');
+    const assigned =
+      manualTabAssignments instanceof Map
+        ? manualTabAssignments.get(key)
+        : manualTabAssignments[key];
+    if (assigned) {
+      const target = typeof assigned === 'string' ? assigned : assigned.categoryId || assigned.categoryName;
+      const meta = resolveCategoryMeta(target, taxonomy, assigned.color || null);
+      return {
+        ...meta,
+        confidence: 1,
+        score: 150,
+        isManualAssignment: true,
+        matchedBy: 'Asignación manual de pestaña',
+      };
+    }
+  }
+
+  // 3. Reglas personalizadas del usuario
   for (const rule of customRules) {
     if (matchesCustomRule(rule, tab, parsedUrl)) {
       const meta = resolveCategoryMeta(rule.categoryName, taxonomy, rule.color);
@@ -112,7 +185,7 @@ export function categorizeTab(tab, options = {}) {
     }
   }
 
-  // 2. URLs internas del navegador
+  // 4. URLs internas del navegador
   if (isInternalBrowserUrl(tab.url || '')) {
     const sysCat = taxonomy.find((c) => c.id === 'sistema') || resolveCategoryMeta('Sistema y Navegador', taxonomy);
     return {
@@ -138,7 +211,7 @@ export function categorizeTab(tab, options = {}) {
     let score = 0;
     const reasons = [];
 
-    // 3a. Coincidencia por dominio (más específico recibe un pequeño desempate)
+    // 5a. Coincidencia por dominio (más específico recibe un pequeño desempate)
     let bestDomainMatch = '';
     for (const domain of cat.domains || []) {
       if (matchesDomain(parsedUrl.hostname, domain)) {
@@ -152,7 +225,7 @@ export function categorizeTab(tab, options = {}) {
       reasons.push(`dominio:${bestDomainMatch}`);
     }
 
-    // 3b. Palabras clave en ruta URL
+    // 5b. Palabras clave en ruta URL
     let pathScore = 0;
     for (const kw of cat.pathKeywords || []) {
       if (includesKeyword(normalizedPath, kw)) {
@@ -163,7 +236,7 @@ export function categorizeTab(tab, options = {}) {
     }
     score += pathScore;
 
-    // 3c. Palabras clave en título
+    // 5c. Palabras clave en título
     let titleScore = 0;
     for (const kw of cat.titleKeywords || []) {
       if (includesKeyword(normalizedTitle, kw)) {

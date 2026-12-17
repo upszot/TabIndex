@@ -1,5 +1,5 @@
 import { categorizeTab, resolveCategoryMeta } from './categorizer.js';
-import { DEFAULT_TAXONOMY } from './default-taxonomy.js';
+import { DEFAULT_TAXONOMY, mergeTaxonomy } from './default-taxonomy.js';
 import { normalizeText, normalizeUrlForDedup, parseSafeUrl } from './url-utils.js';
 
 /**
@@ -28,13 +28,19 @@ function pickTabToKeep(tabs) {
 export function buildTabIndex(windows = [], options = {}) {
   const {
     customRules = [],
-    taxonomy = DEFAULT_TAXONOMY,
+    customTopics = [],
+    taxonomy = null,
+    chromeTabGroups = [],
+    respectChromeTabGroups = true,
+    manualTabAssignments = null,
     aiOverrides = null,
     dedupMode = 'normalized',
     ignoreHash = true,
     sortCategoriesBy = 'count',
     generatedAt = new Date().toISOString(),
   } = options;
+
+  const effectiveTaxonomy = taxonomy || mergeTaxonomy(DEFAULT_TAXONOMY, customTopics);
 
   const normalizedWindows = [];
   const allTabs = [];
@@ -57,10 +63,20 @@ export function buildTabIndex(windows = [], options = {}) {
       const title = (tab.title || '').trim() || parsed.cleanHostname || url || 'Sin título';
       const dedupKey = normalizeUrlForDedup(url, { mode: dedupMode, ignoreHash });
 
-      // Categorización base local
-      let category = categorizeTab({ ...tab, url, title }, { customRules, taxonomy });
+      // Categorización base (respetando grupos manuales de Chrome, reasignaciones y reglas)
+      let category = categorizeTab(
+        { ...tab, url, title },
+        {
+          customRules,
+          taxonomy: effectiveTaxonomy,
+          chromeTabGroups,
+          respectChromeTabGroups,
+          manualTabAssignments,
+          dedupKey,
+        }
+      );
 
-      // Override opcional desde clasificación IA (por tabId o por URL)
+      // Override opcional desde clasificación IA (nunca sobrescribe grupos manuales de Chrome ni asignaciones manuales)
       const aiMatch =
         aiOverrides instanceof Map
           ? aiOverrides.get(tab.id) ?? aiOverrides.get(url)
@@ -68,8 +84,8 @@ export function buildTabIndex(windows = [], options = {}) {
           ? aiOverrides[tab.id] ?? aiOverrides[url]
           : null;
 
-      if (aiMatch && aiMatch.categoryName) {
-        const meta = resolveCategoryMeta(aiMatch.categoryName, taxonomy, aiMatch.color);
+      if (aiMatch && aiMatch.categoryName && !category.fromChromeGroup && !category.isManualAssignment) {
+        const meta = resolveCategoryMeta(aiMatch.categoryName, effectiveTaxonomy, aiMatch.color);
         category = {
           ...meta,
           confidence: 0.98,
@@ -153,10 +169,16 @@ export function buildTabIndex(windows = [], options = {}) {
         icon: cat.icon,
         tabGroupColor: cat.tabGroupColor,
         accentHex: cat.accentHex,
+        isChromeGroup: Boolean(cat.fromChromeGroup),
+        chromeGroupIds: [],
         tabs: [],
       });
     }
-    categoriesMap.get(cat.categoryId).tabs.push(tab);
+    const bucket = categoriesMap.get(cat.categoryId);
+    if (cat.fromChromeGroup && typeof cat.chromeGroupId === 'number' && !bucket.chromeGroupIds.includes(cat.chromeGroupId)) {
+      bucket.chromeGroupIds.push(cat.chromeGroupId);
+    }
+    bucket.tabs.push(tab);
   }
 
   const categories = Array.from(categoriesMap.values());
@@ -172,7 +194,7 @@ export function buildTabIndex(windows = [], options = {}) {
     cat.uniqueDomains = new Set(cat.tabs.map((t) => t.cleanHostname)).size;
   }
 
-  // Ordenar categorías (dejando "otros" siempre al final)
+  // Ordenar categorías (grupos manuales de Chrome arriba si tienen igual peso, "otros" siempre al final)
   categories.sort((a, b) => {
     if (a.id === 'otros' && b.id !== 'otros') return 1;
     if (b.id === 'otros' && a.id !== 'otros') return -1;
@@ -183,6 +205,8 @@ export function buildTabIndex(windows = [], options = {}) {
     return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
   });
 
+  const chromeGroupsCount = categories.filter((c) => c.isChromeGroup).length;
+
   return {
     generatedAt,
     dedupMode,
@@ -190,6 +214,7 @@ export function buildTabIndex(windows = [], options = {}) {
       totalWindows: normalizedWindows.length,
       totalTabs: allTabs.length,
       totalCategories: categories.length,
+      chromeGroupsCount,
       duplicateGroupsCount: duplicates.length,
       duplicateTabsCount,
     },
