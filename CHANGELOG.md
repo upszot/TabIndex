@@ -1,0 +1,47 @@
+# Changelog
+
+Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
+
+## [1.0.1] - 2026-12-17
+
+### Agregado
+- **Vista `⚡ Memoria y RAM`**:
+  - Monitor en tiempo real de la memoria RAM del sistema (`chrome.system.memory`).
+  - Motor heurístico de impacto en RAM (`src/core/memory-estimator.js`) combinando el estado real en Chrome (`discarded`, `frozen`, `audible`, `lastAccessed`) con perfiles de peso por sitio/categoría.
+  - Ranking ordenable por **mayor impacto (RAM + inactividad)**, **mayor consumo estimado (MB)** o **más tiempo sin usar**.
+  - Acciones de **hibernación sin cerrar** (`chrome.tabs.discard`) individuales y masivas (inactivas > 1 hora o todas salvo actual y fijadas).
+- **Exportar a Favoritos (Bookmarks) con cierre opcional (`⭐ Favoritos`)**:
+  - Servicio `src/chrome/bookmarks-service.js` con dos modos de organización:
+    - **Carpetas fijas por tema (`TabIndex/<Tema>`)**: fusiona y omite URLs ya guardadas para evitar duplicados.
+    - **Carpeta fechada por sesión (`TabIndex/<Fecha>/<Tema>`)**: crea una subcarpeta por sesión.
+  - Opción en un clic para **cerrar las pestañas guardadas** (respetando pestañas fijadas) y liberar RAM al instante.
+- **Bandeja `📥 Leer más tarde` e integración con Chrome Reading List**:
+  - Almacén persistente local organizado por tema con filtro *Pendientes / Leídos / Todos* y cierre automático de pestañas al archivar.
+  - Sincronización opcional con la Lista de lectura nativa de Chrome (`src/chrome/reading-list-service.js`, `chrome.readingList`).
+- **Popup actualizado**: barra de RAM del equipo en tiempo real y accesos directos a Ranking RAM, Favoritos e hibernación de pestañas inactivas (> 30 min).
+- **CI/CD y empaquetado**:
+  - Workflow `.github/workflows/ci.yml` en GitHub Actions para validar `manifest.json`, sintaxis ESM, CSP de Manifest V3, ejecutar pruebas unitarias, empaquetar `.zip` y publicar GitHub Releases automáticamente en tags `v*`.
+  - Scripts `npm run validate`, `npm run package` y `npm run check`.
+  - Política de privacidad en `PRIVACY.md` lista para publicación en Chrome Web Store.
+  - Pruebas unitarias en `tests/memory-estimator.test.js` y extensión de `tests/index-builder.test.js`.
+
+### Cambiado
+- Atajo de teclado predeterminado cambiado de `Alt+Shift+I` a **`Alt+Shift+O`** para evitar conflicto con el formulario nativo de "Informar un problema" de Chrome.
+- Agregados permisos `bookmarks`, `readingList` y `system.memory` en `manifest.json` (sin permisos invasivos `<all_urls>`).
+
+---
+
+## [1.0.0] - 2026-12-17
+
+### Agregado
+- **Release inicial de TabIndex (Manifest V3)**:
+  - Escaneo multi-ventana de todas las pestañas abiertas excluyendo la propia extensión (`src/chrome/tabs-service.js`).
+  - Motor de categorización híbrido: clasificación local 100% privada (13 categorías por defecto en `src/core/default-taxonomy.js` + reglas personalizadas editables) y refinamiento opcional con IA (Google Gemini u OpenAI con sanitización de query params y `optional_host_permissions`).
+  - Dashboard completo en pestaña dedicada con tabla de contenidos lateral, buscador en tiempo real, filtro por ventana, salto directo a cualquier pestaña/ventana y modo claro/oscuro.
+  - Popup de acceso rápido con métricas de ventanas, pestañas, temas y duplicados.
+  - Detección y cierre masivo o selectivo de pestañas duplicadas (modo normalizado ignorando `utm_*`, `#hash` y `/` final, o modo URL exacta).
+  - Snapshots (instantáneas) locales para guardar, inspeccionar, restaurar y exportar sesiones pasadas.
+  - Agrupación automática en **Chrome Tab Groups** por tema y botón de desagrupar.
+  - Exportadores a **Markdown (`.md`)**, **HTML navegable autocontenido (`.html`)** y **JSON (`.json`)**.
+  - Suite inicial de 21 pruebas unitarias en `tests/`.

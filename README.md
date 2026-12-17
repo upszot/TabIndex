@@ -42,10 +42,18 @@ Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que anal
 
 - **`Alt + Shift + O`**: abre o enfoca directamente el índice completo de pestañas (editable en `chrome://extensions/shortcuts`).
 
-## Pruebas automatizadas
+## Pruebas, validación y empaquetado
 
-Requiere Node.js (sin dependencias externas):
+Requiere Node.js 20+ (sin dependencias externas):
 
 ```bash
-npm test
+npm run check     # Valida manifest.json, sintaxis JS, CSP MV3 y ejecuta todos los tests
+npm test          # Ejecuta solo las pruebas unitarias
+npm run package   # Genera dist/tabindex-v<version>.zip listo para Chrome Web Store / Releases
 ```
+
+## Documentación adicional
+
+- [CHANGELOG.md](./CHANGELOG.md): historial de versiones y cambios.
+- [PRIVACY.md](./PRIVACY.md): política de privacidad de la extensión.
+- CI/CD: el workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) ejecuta automáticamente las validaciones, pruebas y empaquetado `.zip` en cada push/PR, y publica un **GitHub Release** al crear un tag `v*`.
