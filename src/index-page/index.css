@@ -162,6 +162,20 @@ body {
   color: var(--warn-text);
 }
 
+.pill-tabs {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 2px 9px;
+}
+
+.cat-domains-sub {
+  font-size: 0.74rem;
+  opacity: 0.85;
+}
+
 .sidebar-section-header {
   display: flex;
   align-items: center;

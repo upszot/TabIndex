@@ -492,15 +492,18 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
     dom.tocList.innerHTML = '<li class="summary-mini" style="padding:8px">Sin temas que mostrar</li>';
   } else {
     dom.tocList.innerHTML = filtered.categories
-      .map(
-        (cat) => `<li>
-          <button class="toc-item-btn" data-cat-jump="${escapeHtml(cat.id)}" type="button">
+      .map((cat) => {
+        const tabsWord = cat.tabCount === 1 ? 'pestaña' : 'pestañas';
+        const domainsWord = cat.uniqueDomains === 1 ? 'dominio' : 'dominios';
+        const tooltip = `${cat.tabCount} ${tabsWord} en ${cat.uniqueDomains} ${domainsWord}`;
+        return `<li>
+          <button class="toc-item-btn" data-cat-jump="${escapeHtml(cat.id)}" type="button" title="${escapeHtml(tooltip)}">
             <span class="toc-dot" style="background:${escapeHtml(cat.accentHex)}"></span>
             <span class="toc-label">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span>
             <span class="toc-count">${cat.tabCount}</span>
           </button>
-        </li>`
-      )
+        </li>`;
+      })
       .join('');
   }
 
@@ -598,17 +601,20 @@ function renderTopicsView(filtered) {
            <button class="btn btn-secondary btn-sm" data-bookmark-category="${escapeHtml(cat.id)}" type="button" title="Guardar este tema en Favoritos">⭐</button>
            <button class="btn btn-secondary btn-sm" data-readlater-category="${escapeHtml(cat.id)}" type="button" title="Enviar este tema a Leer más tarde y cerrar">📥</button>`;
 
+      const tabsLabel = `${cat.tabCount} ${cat.tabCount === 1 ? 'pestaña' : 'pestañas'}`;
+      const domainsLabel = `${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}`;
+
       return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}">
         <header class="cat-header" data-toggle-cat="${escapeHtml(cat.id)}" style="border-left: 4px solid ${escapeHtml(cat.accentHex)}">
           <div class="cat-title-wrap">
             <span class="cat-chevron">▾</span>
             <h2><span>${escapeHtml(cat.icon)}</span> ${escapeHtml(cat.name)}</h2>
             ${chromeGroupBadge}
+            <span class="pill pill-tabs" title="${escapeHtml(`${tabsLabel} en ${domainsLabel}`)}">${escapeHtml(tabsLabel)}</span>
+            <span class="cat-meta-text cat-domains-sub" title="Sitios/dominios distintos en este tema">(${escapeHtml(domainsLabel)})</span>
           </div>
           <div class="cat-header-right">
-            <span class="cat-meta-text">${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}</span>
             ${headerActions}
-            <span class="pill">${cat.tabCount}</span>
           </div>
         </header>
         <ul class="tab-list">${rowsHtml}</ul>

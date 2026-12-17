@@ -3,6 +3,15 @@
 Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.0.3] - 2026-12-17
+
+### Mejorado
+- **Claridad visual en tarjetas de temas (`src/index-page/`)**:
+  - Ahora cada cabecera de tema muestra de forma destacada **`N pestañas`** junto al título del tema, y **`(M dominios)`** como dato secundario discreto, evitando confusiones entre la cantidad de dominios y el total real de pestañas.
+  - Tooltips detallados (`N pestañas en M dominios`) en la barra lateral de temas detectados y en cada tarjeta.
+
+---
+
 ## [1.0.2] - 2026-12-17
 
 ### Agregado

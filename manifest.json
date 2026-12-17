@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TabIndex — Índice Temático de Pestañas",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Analiza todas las ventanas y pestañas abiertas de Chrome, las cataloga por tema, gestiona el consumo de RAM y archiva en Favoritos o Leer más tarde.",
   "permissions": [
     "tabs",
