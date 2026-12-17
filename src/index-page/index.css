@@ -846,6 +846,263 @@ input[type="password"] {
   max-width: 560px;
 }
 
+.modal-card-lg {
+  max-width: 880px;
+}
+
+/* Drag & Drop de pestañas entre temas */
+.drag-handle {
+  color: var(--muted);
+  cursor: grab;
+  font-size: 0.9rem;
+  user-select: none;
+  padding: 2px 3px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.tab-row:hover .drag-handle {
+  opacity: 1;
+}
+
+.tab-row.is-dragging {
+  opacity: 0.4;
+  background: var(--surface-alt);
+}
+
+.cat-card.drop-target-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+
+.toc-item-btn.drop-target-active {
+  background: rgba(59, 130, 246, 0.16);
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.toast-undo-btn {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.15);
+  color: inherit;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.toast-undo-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Planificador visual Reorganizar Ventanas */
+.reorg-templates-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reorg-templates-bar select {
+  flex: 1;
+  min-width: 200px;
+}
+
+.reorg-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.reorg-mode-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.reorg-mode-pill:has(input:checked) {
+  border-color: var(--primary);
+  background: rgba(59, 130, 246, 0.1);
+}
+
+.reorg-count-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.inline-count-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.inline-count-label input[type="number"] {
+  width: 68px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.reorg-windows-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.reorg-win-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 118px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.reorg-win-box.drop-target-active,
+.reorg-skipped-zone.drop-target-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
+}
+
+.reorg-win-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reorg-win-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px !important;
+  font-size: 0.83rem !important;
+  font-weight: 700;
+}
+
+.reorg-topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reorg-topic-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  cursor: grab;
+}
+
+.reorg-topic-chip-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.reorg-topic-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.reorg-topic-chip select {
+  padding: 3px 6px;
+  font-size: 0.74rem;
+  border-radius: 6px;
+}
+
+.reorg-skipped-zone {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--surface-alt);
+}
+
+.reorg-skipped-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.reorg-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reorg-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.reorg-check-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-alt);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.reorg-empty-slot {
+  font-size: 0.76rem;
+  color: var(--muted);
+  text-align: center;
+  padding: 14px 6px;
+}
+
+@media (max-width: 640px) {
+  .reorg-modes {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Vista Memoria y RAM */
 .memory-hero-card {
   background: var(--surface);

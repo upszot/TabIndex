@@ -14,6 +14,7 @@ import {
   deleteCustomTopic,
   deleteReadLaterItem,
   deleteSnapshot,
+  deleteWindowLayout,
   getAIConfig,
   getCustomRules,
   getCustomTopics,
@@ -21,17 +22,21 @@ import {
   getPreferences,
   getReadLaterItems,
   getSnapshots,
+  getWindowLayouts,
   removeManualTabAssignment,
+  removeManualTabAssignments,
   renameSnapshot,
   saveAIConfig,
   savePreferences,
   saveSnapshot,
+  saveWindowLayout,
   setManualTabAssignment,
   setReadLaterStatus,
   toggleCustomRule,
   upsertCustomTopic,
 } from '../chrome/storage-service.js';
 import {
+  applyWindowPlan,
   closeTabs,
   closeTabsSafely,
   discardTabs,
@@ -52,6 +57,12 @@ import { exportToHtml, exportToJson, exportToMarkdown } from '../core/exporters.
 import { buildTabIndex, filterIndex } from '../core/index-builder.js';
 import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
 import { escapeHtml, normalizeText } from '../core/url-utils.js';
+import {
+  buildBalancedAssignments,
+  buildWindowPlan,
+  clampWindowCount,
+  summarizeWindowPlan,
+} from '../core/window-planner.js';
 
 // --- Estado global de la página ---
 const state = {
@@ -73,6 +84,17 @@ const state = {
   bookmarkScopeCategoryIds: null, // null = todo el índice activo, o [catId]
   tabGroupsScopeCategoryIds: null, // null = todos los temas, o [catId]
   movingTab: null,
+  draggingTab: null,
+  windowLayouts: [],
+  reorg: {
+    mode: 'custom-count',
+    windowCount: 3,
+    windowNames: [],
+    assignments: {},
+    selectedCategoryIds: new Set(),
+    activeLayoutId: '',
+    draggingCatId: null,
+  },
   aiConfig: null,
   aiOverrides: null,
   aiMeta: null,
@@ -106,6 +128,7 @@ const dom = {
   btnRescan: document.getElementById('btn-rescan'),
   btnAiRefine: document.getElementById('btn-ai-refine'),
   btnOpenBookmarks: document.getElementById('btn-open-bookmarks'),
+  btnOpenReorganize: document.getElementById('btn-open-reorganize'),
   dropdownGroup: document.getElementById('dropdown-group'),
   btnGroupMenu: document.getElementById('btn-group-menu'),
   actionGroupTabs: document.getElementById('action-group-tabs'),
@@ -174,6 +197,34 @@ const dom = {
   bmSyncRlWrap: document.getElementById('bm-sync-rl-wrap'),
   bmSyncReadingList: document.getElementById('bm-sync-reading-list'),
   btnSubmitBookmarks: document.getElementById('btn-submit-bookmarks'),
+
+  // Modal Reorganizar Ventanas
+  modalReorganize: document.getElementById('modal-reorganize'),
+  btnCloseReorgModal: document.getElementById('btn-close-reorg-modal'),
+  btnCancelReorg: document.getElementById('btn-cancel-reorg'),
+  formReorganize: document.getElementById('form-reorganize'),
+  reorgTemplateSelect: document.getElementById('reorg-template-select'),
+  btnSaveReorgTemplate: document.getElementById('btn-save-reorg-template'),
+  btnDeleteReorgTemplate: document.getElementById('btn-delete-reorg-template'),
+  reorgModeRadios: Array.from(document.querySelectorAll('input[name="reorg-mode"]')),
+  reorgCustomPanel: document.getElementById('reorg-custom-panel'),
+  reorgWindowCount: document.getElementById('reorg-window-count'),
+  btnReorgAutobalance: document.getElementById('btn-reorg-autobalance'),
+  reorgWindowsGrid: document.getElementById('reorg-windows-grid'),
+  reorgSkippedZone: document.getElementById('reorg-skipped-zone'),
+  reorgSkippedCount: document.getElementById('reorg-skipped-count'),
+  reorgSkippedList: document.getElementById('reorg-skipped-list'),
+  reorgChecklistPanel: document.getElementById('reorg-checklist-panel'),
+  reorgChecklistHint: document.getElementById('reorg-checklist-hint'),
+  btnReorgSelectAll: document.getElementById('btn-reorg-select-all'),
+  btnReorgSelectNone: document.getElementById('btn-reorg-select-none'),
+  reorgChecklistList: document.getElementById('reorg-checklist-list'),
+  reorgCreateGroups: document.getElementById('reorg-create-groups'),
+  reorgCollapseWrap: document.getElementById('reorg-collapse-wrap'),
+  reorgCollapseGroups: document.getElementById('reorg-collapse-groups'),
+  reorgSkipPinned: document.getElementById('reorg-skip-pinned'),
+  reorgPreviewSummary: document.getElementById('reorg-preview-summary'),
+  btnSubmitReorg: document.getElementById('btn-submit-reorg'),
 
   // Modal Tab Groups
   modalTabGroups: document.getElementById('modal-tabgroups'),
@@ -248,14 +299,30 @@ const dom = {
 
 // --- Helpers UI ---
 
-function showToast(message, isError = false) {
+function showToast(message, isError = false, options = {}) {
   const el = document.createElement('div');
   el.className = `toast${isError ? ' toast-error' : ''}`;
-  el.textContent = message;
+
+  const textSpan = document.createElement('span');
+  textSpan.textContent = message;
+  el.appendChild(textSpan);
+
+  if (typeof options.onUndo === 'function') {
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'toast-undo-btn';
+    undoBtn.textContent = options.undoLabel || 'Deshacer';
+    undoBtn.addEventListener('click', () => {
+      el.remove();
+      options.onUndo();
+    });
+    el.appendChild(undoBtn);
+  }
+
   dom.toastContainer.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 4200);
+  }, options.onUndo ? 6000 : 4200);
 }
 
 function formatDate(iso) {
@@ -497,7 +564,7 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
         const domainsWord = cat.uniqueDomains === 1 ? 'dominio' : 'dominios';
         const tooltip = `${cat.tabCount} ${tabsWord} en ${cat.uniqueDomains} ${domainsWord}`;
         return `<li>
-          <button class="toc-item-btn" data-cat-jump="${escapeHtml(cat.id)}" type="button" title="${escapeHtml(tooltip)}">
+          <button class="toc-item-btn" data-cat-jump="${escapeHtml(cat.id)}" data-drop-cat-id="${escapeHtml(cat.id)}" type="button" title="${escapeHtml(tooltip)}">
             <span class="toc-dot" style="background:${escapeHtml(cat.accentHex)}"></span>
             <span class="toc-label">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span>
             <span class="toc-count">${cat.tabCount}</span>
@@ -572,7 +639,15 @@ function renderTopicsView(filtered) {
                <button class="icon-mini-btn" data-quick-rule-domain="${escapeHtml(tab.cleanHostname)}" data-quick-rule-cat="${escapeHtml(cat.name)}" type="button" title="Crear regla para este dominio">🏷️</button>
                <button class="icon-mini-btn danger" data-close-tab="${tab.id}" type="button" title="Cerrar pestaña en Chrome">✕</button>`;
 
-          return `<li class="tab-row">
+          const dragAttrs = isSnapshotMode
+            ? ''
+            : `draggable="true" data-drag-tab-id="${tab.id}" data-drag-from-cat="${escapeHtml(cat.id)}"`;
+          const dragHandleHtml = isSnapshotMode
+            ? ''
+            : '<span class="drag-handle" title="Arrastra esta pestaña hacia otro tema o hacia la barra lateral">⋮⋮</span>';
+
+          return `<li class="tab-row" ${dragAttrs}>
+            ${dragHandleHtml}
             ${favHtml}
             <div class="tab-main" data-tab-click="${tab.id}" data-window-id="${tab.windowId}" data-tab-url="${escapeHtml(tab.url)}" title="${escapeHtml(tab.category?.matchedBy || '')}">
               <div class="tab-title">${escapeHtml(tab.title)}</div>
@@ -604,7 +679,7 @@ function renderTopicsView(filtered) {
       const tabsLabel = `${cat.tabCount} ${cat.tabCount === 1 ? 'pestaña' : 'pestañas'}`;
       const domainsLabel = `${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}`;
 
-      return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}">
+      return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}" data-drop-cat-id="${escapeHtml(cat.id)}">
         <header class="cat-header" data-toggle-cat="${escapeHtml(cat.id)}" style="border-left: 4px solid ${escapeHtml(cat.accentHex)}">
           <div class="cat-title-wrap">
             <span class="cat-chevron">▾</span>
@@ -1118,6 +1193,203 @@ function closeBookmarksModal() {
   dom.modalBookmarks.classList.add('hidden');
 }
 
+// --- Drag & Drop de pestañas entre temas (solo en TabIndex hasta aplicar) ---
+
+function clearDropHighlights() {
+  document.querySelectorAll('.drop-target-active').forEach((el) => {
+    el.classList.remove('drop-target-active');
+  });
+}
+
+async function handleDropTabOnCategory(tabId, targetCatId) {
+  if (!state.liveIndex || state.activeSnapshot) return;
+  const tab = findLiveTabById(Number(tabId));
+  const targetCat = state.liveIndex.categories.find((c) => c.id === targetCatId);
+  if (!tab || !targetCat) return;
+  if (tab.category?.categoryId === targetCat.id) return;
+
+  const dedupKey = tab.dedupKey;
+  const prevAssignment = Object.prototype.hasOwnProperty.call(state.manualTabAssignments, dedupKey)
+    ? state.manualTabAssignments[dedupKey]
+    : null;
+
+  state.manualTabAssignments = await setManualTabAssignment(dedupKey, {
+    categoryId: targetCat.id,
+    categoryName: targetCat.name,
+    icon: targetCat.icon,
+    color: targetCat.tabGroupColor,
+  });
+
+  rebuildLiveIndex();
+  renderAll();
+
+  showToast(`Movida "${tab.title.slice(0, 42)}" → ${targetCat.name}`, false, {
+    undoLabel: 'Deshacer',
+    onUndo: async () => {
+      if (prevAssignment) {
+        state.manualTabAssignments = await setManualTabAssignment(dedupKey, prevAssignment);
+      } else {
+        state.manualTabAssignments = await removeManualTabAssignment(dedupKey);
+      }
+      rebuildLiveIndex();
+      renderAll();
+      showToast('Movimiento deshecho.');
+    },
+  });
+}
+
+// --- Modal Planificador: Reorganizar Ventanas de Chrome ---
+
+function getCurrentReorgPlan() {
+  const categories = state.liveIndex?.categories || [];
+  return buildWindowPlan(categories, {
+    mode: state.reorg.mode,
+    windowCount: state.reorg.windowCount,
+    windowNames: state.reorg.windowNames,
+    assignments: state.reorg.assignments,
+    selectedCategoryIds: state.reorg.selectedCategoryIds,
+  });
+}
+
+function renderReorgTemplatesSelect() {
+  const opts = ['<option value="">Plantillas guardadas...</option>'];
+  for (const layout of state.windowLayouts || []) {
+    opts.push(`<option value="${escapeHtml(layout.id)}">${escapeHtml(layout.name)}</option>`);
+  }
+  dom.reorgTemplateSelect.innerHTML = opts.join('');
+  dom.reorgTemplateSelect.value = state.reorg.activeLayoutId || '';
+  dom.btnDeleteReorgTemplate.classList.toggle('hidden', !state.reorg.activeLayoutId);
+}
+
+function renderReorgModal() {
+  const categories = state.liveIndex?.categories || [];
+  const plan = getCurrentReorgPlan();
+  const summary = summarizeWindowPlan(plan, { skipPinned: dom.reorgSkipPinned.checked });
+
+  dom.reorgModeRadios.forEach((r) => {
+    r.checked = r.value === state.reorg.mode;
+  });
+  dom.reorgCustomPanel.classList.toggle('hidden', state.reorg.mode !== 'custom-count');
+  dom.reorgChecklistPanel.classList.toggle('hidden', state.reorg.mode === 'custom-count');
+  dom.reorgCollapseWrap.classList.toggle('hidden', !dom.reorgCreateGroups.checked);
+  dom.reorgWindowCount.value = String(state.reorg.windowCount);
+
+  if (state.reorg.mode === 'custom-count') {
+    const winOptionsHtml = (selectedVal) => {
+      const items = [];
+      for (let i = 0; i < state.reorg.windowCount; i += 1) {
+        const label = (state.reorg.windowNames[i] || '').trim() || `Ventana ${i + 1}`;
+        items.push(`<option value="${i}"${selectedVal === i ? ' selected' : ''}>${escapeHtml(label)}</option>`);
+      }
+      items.push(`<option value="skip"${selectedVal === 'skip' ? ' selected' : ''}>No mover</option>`);
+      return items.join('');
+    };
+
+    const renderChip = (cat, assignedVal) => `
+      <div class="reorg-topic-chip" draggable="true" data-reorg-drag-cat="${escapeHtml(cat.id)}">
+        <div class="reorg-topic-chip-main">
+          <span class="toc-dot" style="background:${escapeHtml(cat.accentHex)}"></span>
+          <span class="reorg-topic-chip-name" title="${escapeHtml(cat.name)}">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span>
+          <span class="cat-meta-text">(${cat.tabCount})</span>
+        </div>
+        <select data-reorg-assign-cat="${escapeHtml(cat.id)}" aria-label="Ventana destino para ${escapeHtml(cat.name)}">
+          ${winOptionsHtml(assignedVal)}
+        </select>
+      </div>
+    `;
+
+    dom.reorgWindowsGrid.innerHTML = plan.windows
+      .map((win) => {
+        const chipsHtml =
+          win.categories.length > 0
+            ? win.categories.map((cat) => renderChip(cat, win.index)).join('')
+            : '<div class="reorg-empty-slot">Arrastra aquí un tema</div>';
+
+        return `<div class="reorg-win-box" data-reorg-drop-win="${win.index}">
+          <div class="reorg-win-header">
+            <input
+              type="text"
+              class="reorg-win-name-input"
+              data-reorg-win-name="${win.index}"
+              value="${escapeHtml(win.name)}"
+              aria-label="Nombre de ventana ${win.index + 1}"
+            />
+            <span class="pill">${win.totalTabs}</span>
+          </div>
+          <div class="reorg-topic-list">${chipsHtml}</div>
+        </div>`;
+      })
+      .join('');
+
+    dom.reorgSkippedCount.textContent = String(plan.skippedCategories.length);
+    dom.reorgSkippedList.innerHTML =
+      plan.skippedCategories.length > 0
+        ? plan.skippedCategories.map((cat) => renderChip(cat, 'skip')).join('')
+        : '<span class="helper-text">Arrastra aquí un tema si prefieres dejarlo sin mover.</span>';
+  } else {
+    dom.reorgChecklistHint.textContent =
+      state.reorg.mode === 'one-per-topic'
+        ? 'Se creará 1 ventana dedicada por cada tema marcado:'
+        : 'Todos los temas marcados se reunirán en 1 sola ventana ordenada:';
+
+    dom.reorgChecklistList.innerHTML = categories
+      .map((cat) => {
+        const checked = state.reorg.selectedCategoryIds.has(cat.id);
+        return `<label class="reorg-check-card">
+          <input type="checkbox" data-reorg-check-cat="${escapeHtml(cat.id)}" ${checked ? 'checked' : ''} />
+          <span class="toc-dot" style="background:${escapeHtml(cat.accentHex)}"></span>
+          <span class="reorg-topic-chip-name">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span>
+          <span class="pill" style="margin-left:auto">${cat.tabCount}</span>
+        </label>`;
+      })
+      .join('');
+  }
+
+  // Resumen previo en vivo
+  const extras = [];
+  if (summary.skippedPinnedCount > 0) extras.push(`${summary.skippedPinnedCount} fijadas conservadas`);
+  if (summary.skippedIncognitoCount > 0) extras.push(`${summary.skippedIncognitoCount} de incógnito omitidas`);
+  if (summary.untouchedCategoriesCount > 0) {
+    extras.push(`${summary.untouchedCategoriesCount} temas sin mover`);
+  }
+  const groupsPart = dom.reorgCreateGroups.checked
+    ? ` · <strong>${summary.groupsToCreateCount}</strong> Chrome Tab Groups`
+    : '';
+  const extraPart = extras.length > 0 ? ` (${extras.join(' · ')})` : '';
+
+  dom.reorgPreviewSummary.innerHTML =
+    summary.movableTabsCount > 0
+      ? `Se crearán <strong>${summary.plannedWindowsCount}</strong> ${
+          summary.plannedWindowsCount === 1 ? 'ventana' : 'ventanas'
+        } · se moverán <strong>${summary.movableTabsCount}</strong> pestañas${groupsPart}${extraPart}.`
+      : 'No hay pestañas seleccionadas para mover con la configuración actual.';
+
+  dom.btnSubmitReorg.disabled = summary.movableTabsCount === 0;
+  renderReorgTemplatesSelect();
+}
+
+function openReorganizeModal() {
+  const categories = state.liveIndex?.categories || [];
+  if (categories.length === 0) {
+    showToast('No hay pestañas abiertas para reorganizar.');
+    return;
+  }
+
+  // Inicializar selección y distribución equilibrada si es la primera vez o cambiaron los temas
+  state.reorg.selectedCategoryIds = new Set(categories.map((c) => c.id));
+  const suggestedCount = Math.min(4, Math.max(2, Math.ceil(categories.length / 3)));
+  if (!Object.keys(state.reorg.assignments).length) {
+    state.reorg.windowCount = clampWindowCount(suggestedCount);
+    state.reorg.assignments = buildBalancedAssignments(categories, state.reorg.windowCount);
+  }
+  renderReorgModal();
+  dom.modalReorganize.classList.remove('hidden');
+}
+
+function closeReorganizeModal() {
+  dom.modalReorganize.classList.add('hidden');
+}
+
 // --- Modal de Tab Groups y Mover pestaña ---
 
 function openTabGroupsModal(options = {}) {
@@ -1159,9 +1431,7 @@ function closeTabGroupsModal() {
 function openMoveTabModal(tab) {
   state.movingTab = tab;
   const chromeGroupWarn = tab.category?.fromChromeGroup
-    ? `<div style="margin-top:6px;color:var(--warn-text)">ℹ️ Esta pestaña está en el grupo manual de Chrome <strong>${escapeHtml(
-        tab.category.categoryName
-      )}</strong>. Mientras "Respetar grupos manuales" esté activo, Chrome mantiene prioridad sobre ese grupo.</div>`
+    ? `<div style="margin-top:6px;color:var(--muted)">ℹ️ Se moverá dentro de TabIndex sin modificar Chrome hasta que pulses <strong>🪟 Reorganizar</strong>.</div>`
     : '';
   dom.moveTabPreview.innerHTML = `
     <strong>${escapeHtml(tab.title)}</strong>
@@ -1389,7 +1659,7 @@ function bindEvents() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Re-escanear, IA y Favoritos
+  // Re-escanear, IA, Favoritos y Reorganizar Ventanas
   dom.btnRescan.addEventListener('click', () => {
     state.activeSnapshot = null;
     scanAndRefresh(true);
@@ -1397,6 +1667,251 @@ function bindEvents() {
 
   dom.btnAiRefine.addEventListener('click', runAIRefinement);
   dom.btnOpenBookmarks.addEventListener('click', () => openBookmarksModal());
+  dom.btnOpenReorganize.addEventListener('click', openReorganizeModal);
+
+  // --- Eventos Drag & Drop de pestañas sobre tarjetas y barra lateral ---
+  dom.topicsContainer.addEventListener('dragstart', (e) => {
+    const row = e.target.closest('.tab-row[draggable="true"]');
+    if (!row) return;
+    const tabId = Number(row.dataset.dragTabId);
+    const fromCatId = row.dataset.dragFromCat;
+    state.draggingTab = { tabId, fromCatId };
+    row.classList.add('is-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(tabId));
+  });
+
+  dom.topicsContainer.addEventListener('dragend', (e) => {
+    const row = e.target.closest('.tab-row');
+    if (row) row.classList.remove('is-dragging');
+    state.draggingTab = null;
+    clearDropHighlights();
+  });
+
+  const attachDropZoneHandlers = (container) => {
+    container.addEventListener('dragover', (e) => {
+      if (!state.draggingTab) return;
+      const target = e.target.closest('[data-drop-cat-id]');
+      if (!target) return;
+      const targetCatId = target.dataset.dropCatId;
+      if (targetCatId === state.draggingTab.fromCatId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      clearDropHighlights();
+      target.classList.add('drop-target-active');
+    });
+
+    container.addEventListener('dragleave', (e) => {
+      const target = e.target.closest('[data-drop-cat-id]');
+      if (target && !target.contains(e.relatedTarget)) {
+        target.classList.remove('drop-target-active');
+      }
+    });
+
+    container.addEventListener('drop', async (e) => {
+      if (!state.draggingTab) return;
+      const target = e.target.closest('[data-drop-cat-id]');
+      clearDropHighlights();
+      if (!target) return;
+      e.preventDefault();
+      const targetCatId = target.dataset.dropCatId;
+      const { tabId } = state.draggingTab;
+      state.draggingTab = null;
+      await handleDropTabOnCategory(tabId, targetCatId);
+    });
+  };
+
+  attachDropZoneHandlers(dom.topicsContainer);
+  attachDropZoneHandlers(dom.tocList);
+
+  // --- Eventos Modal Reorganizar Ventanas ---
+  dom.btnCloseReorgModal.addEventListener('click', closeReorganizeModal);
+  dom.btnCancelReorg.addEventListener('click', closeReorganizeModal);
+  dom.modalReorganize.addEventListener('click', (e) => {
+    if (e.target === dom.modalReorganize) closeReorganizeModal();
+  });
+
+  dom.reorgModeRadios.forEach((radio) => {
+    radio.addEventListener('change', () => {
+      state.reorg.mode = radio.value;
+      renderReorgModal();
+    });
+  });
+
+  dom.reorgWindowCount.addEventListener('change', () => {
+    const nextCount = clampWindowCount(dom.reorgWindowCount.value);
+    state.reorg.windowCount = nextCount;
+    // Reasignar cualquier tema que haya quedado fuera del nuevo rango de ventanas
+    for (const [catId, val] of Object.entries(state.reorg.assignments)) {
+      if (typeof val === 'number' && val >= nextCount) {
+        state.reorg.assignments[catId] = nextCount - 1;
+      }
+    }
+    renderReorgModal();
+  });
+
+  dom.btnReorgAutobalance.addEventListener('click', () => {
+    const categories = state.liveIndex?.categories || [];
+    const skipIds = Object.entries(state.reorg.assignments)
+      .filter(([, val]) => val === 'skip')
+      .map(([id]) => id);
+    state.reorg.assignments = buildBalancedAssignments(categories, state.reorg.windowCount, skipIds);
+    renderReorgModal();
+  });
+
+  dom.reorgCreateGroups.addEventListener('change', renderReorgModal);
+  dom.reorgSkipPinned.addEventListener('change', renderReorgModal);
+
+  dom.btnReorgSelectAll.addEventListener('click', () => {
+    state.reorg.selectedCategoryIds = new Set((state.liveIndex?.categories || []).map((c) => c.id));
+    renderReorgModal();
+  });
+
+  dom.btnReorgSelectNone.addEventListener('click', () => {
+    state.reorg.selectedCategoryIds = new Set();
+    renderReorgModal();
+  });
+
+  // Delegación dentro del planificador (selectores, nombres, checkboxes y Drag & Drop entre ventanas)
+  dom.reorgCustomPanel.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-reorg-assign-cat]');
+    if (sel) {
+      const catId = sel.dataset.reorgAssignCat;
+      state.reorg.assignments[catId] = sel.value === 'skip' ? 'skip' : Number(sel.value);
+      renderReorgModal();
+    }
+  });
+
+  dom.reorgCustomPanel.addEventListener('input', (e) => {
+    const nameInput = e.target.closest('[data-reorg-win-name]');
+    if (nameInput) {
+      const idx = Number(nameInput.dataset.reorgWinName);
+      state.reorg.windowNames[idx] = nameInput.value;
+    }
+  });
+
+  dom.reorgCustomPanel.addEventListener('dragstart', (e) => {
+    const chip = e.target.closest('[data-reorg-drag-cat]');
+    if (!chip) return;
+    state.reorg.draggingCatId = chip.dataset.reorgDragCat;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', state.reorg.draggingCatId);
+  });
+
+  dom.reorgCustomPanel.addEventListener('dragend', () => {
+    state.reorg.draggingCatId = null;
+    clearDropHighlights();
+  });
+
+  dom.reorgCustomPanel.addEventListener('dragover', (e) => {
+    if (!state.reorg.draggingCatId) return;
+    const dropBox = e.target.closest('[data-reorg-drop-win]');
+    if (!dropBox) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    clearDropHighlights();
+    dropBox.classList.add('drop-target-active');
+  });
+
+  dom.reorgCustomPanel.addEventListener('drop', (e) => {
+    if (!state.reorg.draggingCatId) return;
+    const dropBox = e.target.closest('[data-reorg-drop-win]');
+    clearDropHighlights();
+    if (!dropBox) return;
+    e.preventDefault();
+    const targetVal = dropBox.dataset.reorgDropWin;
+    state.reorg.assignments[state.reorg.draggingCatId] =
+      targetVal === 'skip' ? 'skip' : Number(targetVal);
+    state.reorg.draggingCatId = null;
+    renderReorgModal();
+  });
+
+  dom.reorgChecklistList.addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-reorg-check-cat]');
+    if (!cb) return;
+    const catId = cb.dataset.reorgCheckCat;
+    if (cb.checked) state.reorg.selectedCategoryIds.add(catId);
+    else state.reorg.selectedCategoryIds.delete(catId);
+    renderReorgModal();
+  });
+
+  // Plantillas guardadas
+  dom.reorgTemplateSelect.addEventListener('change', () => {
+    const id = dom.reorgTemplateSelect.value;
+    state.reorg.activeLayoutId = id;
+    const layout = state.windowLayouts.find((l) => l.id === id);
+    if (layout) {
+      state.reorg.mode = layout.mode || 'custom-count';
+      state.reorg.windowCount = clampWindowCount(layout.windowCount || 2);
+      state.reorg.windowNames = [...(layout.windowNames || [])];
+      state.reorg.assignments = { ...(layout.assignments || {}) };
+      if (Array.isArray(layout.selectedCategoryIds) && layout.selectedCategoryIds.length > 0) {
+        state.reorg.selectedCategoryIds = new Set(layout.selectedCategoryIds);
+      }
+      showToast(`Plantilla "${layout.name}" cargada.`);
+    }
+    renderReorgModal();
+  });
+
+  dom.btnSaveReorgTemplate.addEventListener('click', async () => {
+    const name = window.prompt('Nombre para guardar esta distribución de ventanas:', 'Mi espacio de trabajo');
+    if (!name || !name.trim()) return;
+    const res = await saveWindowLayout({
+      name: name.trim(),
+      mode: state.reorg.mode,
+      windowCount: state.reorg.windowCount,
+      windowNames: state.reorg.windowNames,
+      assignments: state.reorg.assignments,
+      selectedCategoryIds: Array.from(state.reorg.selectedCategoryIds),
+    });
+    state.windowLayouts = res.layouts;
+    state.reorg.activeLayoutId = res.layout.id;
+    renderReorgTemplatesSelect();
+    showToast(`Plantilla "${res.layout.name}" guardada.`);
+  });
+
+  dom.btnDeleteReorgTemplate.addEventListener('click', async () => {
+    if (!state.reorg.activeLayoutId) return;
+    state.windowLayouts = await deleteWindowLayout(state.reorg.activeLayoutId);
+    state.reorg.activeLayoutId = '';
+    renderReorgTemplatesSelect();
+    showToast('Plantilla eliminada.');
+  });
+
+  // Ejecutar reorganización en Chrome
+  dom.formReorganize.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const plan = getCurrentReorgPlan();
+    const createTabGroups = dom.reorgCreateGroups.checked;
+    const collapseGroups = dom.reorgCollapseGroups.checked;
+    const skipPinned = dom.reorgSkipPinned.checked;
+
+    dom.btnSubmitReorg.disabled = true;
+    try {
+      const res = await applyWindowPlan(plan, {
+        createTabGroups,
+        collapseGroups,
+        skipPinned,
+      });
+
+      // Si se crearon Chrome Tab Groups reales, limpiar asignaciones temporales ya reflejadas en Chrome
+      if (createTabGroups && res.movedDedupKeys?.length > 0) {
+        state.manualTabAssignments = await removeManualTabAssignments(res.movedDedupKeys);
+      }
+
+      closeReorganizeModal();
+      await scanAndRefresh(false);
+
+      const groupText = createTabGroups ? ` y ${res.groupsCreated} Tab Groups` : '';
+      showToast(
+        `🪟 ¡Listo! ${res.windowsCreated} ventanas creadas, ${res.tabsMoved} pestañas reorganizadas${groupText}.`
+      );
+    } catch (err) {
+      showToast(`Error al reorganizar ventanas: ${err.message}`, true);
+    } finally {
+      dom.btnSubmitReorg.disabled = false;
+    }
+  });
 
   // Dropdowns
   dom.btnGroupMenu.addEventListener('click', (e) => {
@@ -2254,20 +2769,30 @@ function bindEvents() {
 // --- Inicialización ---
 
 async function init() {
-  const [customRules, customTopics, manualTabAssignments, snapshots, readLaterItems, aiConfig, preferences] =
-    await Promise.all([
-      getCustomRules(),
-      getCustomTopics(),
-      getManualTabAssignments(),
-      getSnapshots(),
-      getReadLaterItems(),
-      getAIConfig(),
-      getPreferences(),
-    ]);
+  const [
+    customRules,
+    customTopics,
+    manualTabAssignments,
+    windowLayouts,
+    snapshots,
+    readLaterItems,
+    aiConfig,
+    preferences,
+  ] = await Promise.all([
+    getCustomRules(),
+    getCustomTopics(),
+    getManualTabAssignments(),
+    getWindowLayouts(),
+    getSnapshots(),
+    getReadLaterItems(),
+    getAIConfig(),
+    getPreferences(),
+  ]);
 
   state.customRules = customRules;
   state.customTopics = customTopics;
   state.manualTabAssignments = manualTabAssignments;
+  state.windowLayouts = windowLayouts;
   state.snapshots = snapshots;
   state.readLaterItems = readLaterItems;
   state.aiConfig = aiConfig;

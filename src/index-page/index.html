@@ -86,6 +86,9 @@
           <button id="btn-open-bookmarks" class="btn btn-bookmarks" type="button" title="Guardar el índice ordenado en Favoritos (con opción de cerrar pestañas)">
             ⭐ Favoritos
           </button>
+          <button id="btn-open-reorganize" class="btn btn-secondary" type="button" title="Reorganizar automáticamente tus ventanas y Tab Groups de Chrome">
+            🪟 Reorganizar
+          </button>
 
           <div class="dropdown" id="dropdown-group">
             <button id="btn-group-menu" class="btn btn-secondary" type="button" title="Organizar pestañas reales en Chrome Tab Groups">
@@ -313,6 +316,102 @@
         <div class="modal-footer-actions">
           <button id="btn-cancel-bookmarks" class="btn btn-secondary" type="button">Cancelar</button>
           <button id="btn-submit-bookmarks" class="btn btn-bookmarks" type="submit">⭐ Guardar en Favoritos</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Reorganizar Ventanas de Chrome -->
+  <div id="modal-reorganize" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-reorg-title">
+    <div class="modal-card modal-card-lg">
+      <header class="modal-header">
+        <h2 id="modal-reorg-title">🪟 Reorganizar Ventanas de Chrome</h2>
+        <button id="btn-close-reorg-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-reorganize" class="modal-body">
+        <!-- Barra de plantillas guardadas -->
+        <div class="reorg-templates-bar">
+          <select id="reorg-template-select" aria-label="Cargar plantilla guardada">
+            <option value="">Plantillas guardadas...</option>
+          </select>
+          <button id="btn-save-reorg-template" class="btn btn-secondary btn-sm" type="button">💾 Guardar plantilla</button>
+          <button id="btn-delete-reorg-template" class="btn btn-secondary btn-sm hidden" type="button">Eliminar</button>
+        </div>
+
+        <!-- Modos de reorganización -->
+        <div class="reorg-modes" role="radiogroup" aria-label="Modo de reorganización">
+          <label class="reorg-mode-pill">
+            <input type="radio" name="reorg-mode" value="custom-count" checked />
+            <span><strong>X ventanas a medida</strong></span>
+          </label>
+          <label class="reorg-mode-pill">
+            <input type="radio" name="reorg-mode" value="one-per-topic" />
+            <span><strong>1 ventana por tema</strong></span>
+          </label>
+          <label class="reorg-mode-pill">
+            <input type="radio" name="reorg-mode" value="single-window" />
+            <span><strong>Todo en 1 ventana</strong></span>
+          </label>
+        </div>
+
+        <!-- Panel Modo X ventanas -->
+        <div id="reorg-custom-panel">
+          <div class="reorg-count-bar">
+            <label class="inline-count-label">
+              Cantidad de ventanas:
+              <input id="reorg-window-count" type="number" min="1" max="12" value="3" />
+            </label>
+            <button id="btn-reorg-autobalance" class="btn btn-secondary btn-sm" type="button">
+              ⚖️ Auto-distribuir equilibrado
+            </button>
+            <span class="helper-text">Arrastra cada tema a la ventana que prefieras o usa su selector.</span>
+          </div>
+
+          <div id="reorg-windows-grid" class="reorg-windows-grid"></div>
+
+          <div id="reorg-skipped-zone" class="reorg-skipped-zone" data-reorg-drop-win="skip">
+            <div class="reorg-skipped-header">
+              <span>Temas sin mover (quedan en su ventana actual)</span>
+              <span id="reorg-skipped-count" class="pill">0</span>
+            </div>
+            <div id="reorg-skipped-list" class="reorg-chips-wrap"></div>
+          </div>
+        </div>
+
+        <!-- Panel Modos 1-por-tema / 1-ventana -->
+        <div id="reorg-checklist-panel" class="hidden">
+          <div class="reorg-count-bar">
+            <span id="reorg-checklist-hint" class="helper-text"></span>
+            <div class="tab-row-actions">
+              <button id="btn-reorg-select-all" class="btn btn-secondary btn-sm" type="button">Seleccionar todos</button>
+              <button id="btn-reorg-select-none" class="btn btn-secondary btn-sm" type="button">Ninguno</button>
+            </div>
+          </div>
+          <div id="reorg-checklist-list" class="reorg-checklist-grid"></div>
+        </div>
+
+        <!-- Opciones de ejecución -->
+        <div class="divider-box">
+          <label class="checkbox-row">
+            <input id="reorg-create-groups" type="checkbox" checked />
+            <span><strong>Crear Chrome Tab Groups</strong> con el nombre y color de cada tema dentro de cada ventana</span>
+          </label>
+          <label class="checkbox-row indent-check" id="reorg-collapse-wrap">
+            <input id="reorg-collapse-groups" type="checkbox" />
+            <span>Colapsar los Tab Groups recién creados para ahorrar espacio</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="reorg-skip-pinned" type="checkbox" checked />
+            <span>Conservar pestañas fijadas (pinned) en su lugar actual</span>
+          </label>
+        </div>
+
+        <!-- Resumen previo en vivo -->
+        <div id="reorg-preview-summary" class="scope-box"></div>
+
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-reorg" class="btn btn-secondary" type="button">Cancelar</button>
+          <button id="btn-submit-reorg" class="btn btn-primary" type="submit">🪟 Aplicar reorganización en Chrome</button>
         </div>
       </form>
     </div>
