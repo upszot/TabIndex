@@ -3,6 +3,23 @@
 Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.0.4] - 2026-12-17
+
+### Agregado
+- **Drag & Drop de pestañas entre temas (`src/index-page/`)**:
+  - Arrastra cualquier pestaña del índice desde su tirador `⋮⋮` y suéltala sobre otra tarjeta de tema (expandida o colapsada) o directamente sobre la barra lateral de *Temas detectados*.
+  - Los cambios se aplican de inmediato en TabIndex sin alterar Chrome hasta que decidas reorganizar, con botón **Deshacer** en la notificación.
+  - Prioridad actualizada en `src/core/categorizer.js` para que las asignaciones manuales por Drag & Drop prevalezcan dentro de TabIndex incluso al mover pestañas hacia o desde un `Grupo Chrome`.
+- **Reorganizador Automático de Ventanas (`🪟 Reorganizar`, `src/core/window-planner.js` + `applyWindowPlan`)**:
+  - **Modo `X ventanas a medida`**: elige cuántas ventanas crear (1–12), renómbralas si deseas, usa **⚖️ Auto-distribuir equilibrado** y arrastra o selecciona qué temas van en cada ventana (o cuáles dejar sin mover).
+  - **Modo `1 ventana por tema`**: separa cada tema seleccionado en su propia ventana dedicada.
+  - **Modo `Todo en 1 ventana`**: unifica todos los temas elegidos en una única ventana ordenada.
+  - Crea automáticamente **Chrome Tab Groups** con nombre y color por tema dentro de cada ventana (opción de colapsarlos), adopta pestañas sin dejar pestañas vacías y conserva pestañas fijadas y de incógnito de forma segura.
+  - **Plantillas guardadas** (`chrome.storage.local`): guarda, carga y elimina tus distribuciones de ventanas favoritas.
+- Pruebas unitarias completas del planificador en `tests/window-planner.test.js` y tests de prioridad Drag & Drop en `tests/categorizer.test.js` (35 pruebas en total).
+
+---
+
 ## [1.0.3] - 2026-12-17
 
 ### Mejorado
