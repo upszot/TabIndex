@@ -13,6 +13,7 @@ import {
   deleteCustomRule,
   deleteCustomTopic,
   deleteReadLaterItem,
+  deleteSavedGroup,
   deleteSnapshot,
   deleteWindowLayout,
   getAIConfig,
@@ -21,12 +22,17 @@ import {
   getManualTabAssignments,
   getPreferences,
   getReadLaterItems,
+  getSavedGroups,
   getSnapshots,
   getWindowLayouts,
+  importSavedGroups,
   removeManualTabAssignment,
   removeManualTabAssignments,
+  removeTabFromSavedGroup,
+  renameSavedGroup,
   renameSnapshot,
   saveAIConfig,
+  saveArchivedGroup,
   savePreferences,
   saveSnapshot,
   saveWindowLayout,
@@ -47,6 +53,7 @@ import {
   groupTabsByCategory,
   openUrl,
   openUrlsInNewWindow,
+  restoreSavedGroup,
   scanAllWindows,
   ungroupAllTabs,
   updateChromeTabGroups,
@@ -56,6 +63,11 @@ import { DEFAULT_TAXONOMY, mergeTaxonomy } from '../core/default-taxonomy.js';
 import { exportToHtml, exportToJson, exportToMarkdown } from '../core/exporters.js';
 import { buildTabIndex, filterIndex } from '../core/index-builder.js';
 import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
+import {
+  exportSavedGroupsJson,
+  filterSavedGroups,
+  parseSavedGroupsImport,
+} from '../core/saved-groups.js';
 import { escapeHtml, normalizeText } from '../core/url-utils.js';
 import {
   buildBalancedAssignments,
@@ -77,6 +89,9 @@ const state = {
   customTopics: [],
   manualTabAssignments: {},
   snapshots: [],
+  savedGroups: [],
+  collapsedSavedGroups: new Set(),
+  archivingCategory: null,
   readLaterItems: [],
   readLaterFilter: 'pending', // 'pending' | 'read' | 'all'
   memorySortBy: 'impact', // 'impact' | 'memory' | 'idle'
@@ -106,7 +121,7 @@ const state = {
   collapsedCategories: new Set(),
 };
 
-const VALID_VIEWS = ['topics', 'memory', 'readlater', 'duplicates', 'snapshots'];
+const VALID_VIEWS = ['topics', 'memory', 'readlater', 'savedgroups', 'duplicates', 'snapshots'];
 
 // --- Referencias DOM ---
 const dom = {
@@ -115,6 +130,7 @@ const dom = {
   navCountTabs: document.getElementById('nav-count-tabs'),
   navCountRam: document.getElementById('nav-count-ram'),
   navCountReadLater: document.getElementById('nav-count-readlater'),
+  navCountSavedGroups: document.getElementById('nav-count-savedgroups'),
   navCountDups: document.getElementById('nav-count-dups'),
   navCountSnaps: document.getElementById('nav-count-snaps'),
   tocList: document.getElementById('toc-list'),
@@ -155,9 +171,14 @@ const dom = {
   viewTopics: document.getElementById('view-topics'),
   viewMemory: document.getElementById('view-memory'),
   viewReadLater: document.getElementById('view-readlater'),
+  viewSavedGroups: document.getElementById('view-savedgroups'),
   viewDuplicates: document.getElementById('view-duplicates'),
   viewSnapshots: document.getElementById('view-snapshots'),
   topicsContainer: document.getElementById('topics-container'),
+  savedGroupsContainer: document.getElementById('savedgroups-container'),
+  btnExportSavedGroups: document.getElementById('btn-export-savedgroups'),
+  btnImportSavedGroups: document.getElementById('btn-import-savedgroups'),
+  inputImportSavedGroups: document.getElementById('input-import-savedgroups'),
   duplicatesContainer: document.getElementById('duplicates-container'),
   snapshotsContainer: document.getElementById('snapshots-container'),
   dedupModeSelect: document.getElementById('dedup-mode-select'),
@@ -197,6 +218,19 @@ const dom = {
   bmSyncRlWrap: document.getElementById('bm-sync-rl-wrap'),
   bmSyncReadingList: document.getElementById('bm-sync-reading-list'),
   btnSubmitBookmarks: document.getElementById('btn-submit-bookmarks'),
+
+  // Modal Archivar grupo
+  modalArchiveGroup: document.getElementById('modal-archive-group'),
+  btnCloseArchiveModal: document.getElementById('btn-close-archive-modal'),
+  btnCancelArchive: document.getElementById('btn-cancel-archive'),
+  formArchiveGroup: document.getElementById('form-archive-group'),
+  archiveGroupSummary: document.getElementById('archive-group-summary'),
+  archiveGroupName: document.getElementById('archive-group-name'),
+  archiveGroupColor: document.getElementById('archive-group-color'),
+  archiveCloseTabs: document.getElementById('archive-close-tabs'),
+  archiveKeepPinnedWrap: document.getElementById('archive-keep-pinned-wrap'),
+  archiveKeepPinned: document.getElementById('archive-keep-pinned'),
+  btnSubmitArchive: document.getElementById('btn-submit-archive'),
 
   // Modal Reorganizar Ventanas
   modalReorganize: document.getElementById('modal-reorganize'),
@@ -536,6 +570,7 @@ function renderSidebarAndMetrics(activeIndex, filtered) {
   dom.navCountRam.textContent = String(activeRamCount);
   const unreadCount = state.readLaterItems.filter((i) => !i.read).length;
   dom.navCountReadLater.textContent = String(unreadCount);
+  dom.navCountSavedGroups.textContent = String(state.savedGroups.length);
 
   const dupCount = state.liveIndex?.summary?.duplicateTabsCount ?? 0;
   dom.navCountDups.textContent = String(dupCount);
@@ -663,9 +698,23 @@ function renderTopicsView(filtered) {
         ? '<span class="chip chip-group" title="Grupo manual existente en Chrome (no se reclasifica automáticamente)">Grupo Chrome</span>'
         : '';
 
+      const hibernatableCount = cat.tabs.filter((t) => !t.active && !t.discarded && !t.pinned).length;
+      const allSleepingBadge =
+        !isSnapshotMode && cat.tabs.length > 0 && hibernatableCount === 0 && cat.tabs.some((t) => t.discarded)
+          ? '<span class="chip chip-ok" title="Las pestañas de este grupo ya están hibernadas">💤 Hibernado</span>'
+          : '';
+
       const headerActions = isSnapshotMode
         ? `<button class="btn btn-secondary btn-sm" data-restore-category="${escapeHtml(cat.id)}" type="button">Abrir tema</button>`
-        : `<button class="btn btn-secondary btn-sm" data-edit-category="${escapeHtml(cat.id)}" type="button" title="${
+        : `<button class="btn btn-secondary btn-sm" data-discard-category="${escapeHtml(cat.id)}" type="button" ${
+            hibernatableCount === 0 ? 'disabled' : ''
+          } title="${
+            hibernatableCount > 0
+              ? `Hibernar todo este grupo (${hibernatableCount} pestañas) sin cerrarlas`
+              : 'Todas las pestañas en segundo plano de este grupo ya están hibernadas'
+          }">💤</button>
+           <button class="btn btn-secondary btn-sm" data-archive-category="${escapeHtml(cat.id)}" type="button" title="Guardar este grupo para cerrarlo y poder restaurarlo después">📦</button>
+           <button class="btn btn-secondary btn-sm" data-edit-category="${escapeHtml(cat.id)}" type="button" title="${
             cat.isChromeGroup ? 'Renombrar o cambiar color de este grupo en Chrome' : 'Editar tema (nombre, icono, color, dominios)'
           }">✏️</button>
            ${
@@ -685,6 +734,7 @@ function renderTopicsView(filtered) {
             <span class="cat-chevron">▾</span>
             <h2><span>${escapeHtml(cat.icon)}</span> ${escapeHtml(cat.name)}</h2>
             ${chromeGroupBadge}
+            ${allSleepingBadge}
             <span class="pill pill-tabs" title="${escapeHtml(`${tabsLabel} en ${domainsLabel}`)}">${escapeHtml(tabsLabel)}</span>
             <span class="cat-meta-text cat-domains-sub" title="Sitios/dominios distintos en este tema">(${escapeHtml(domainsLabel)})</span>
           </div>
@@ -926,6 +976,75 @@ function renderReadLaterView() {
   attachFaviconFallbacks(dom.readLaterContainer);
 }
 
+function renderSavedGroupsView() {
+  const all = state.savedGroups || [];
+  dom.btnExportSavedGroups.disabled = all.length === 0;
+
+  const filtered = filterSavedGroups(all, state.filters.query);
+
+  if (filtered.length === 0) {
+    dom.savedGroupsContainer.innerHTML = `
+      <div class="empty-state">
+        <h3>${all.length === 0 ? 'Aún no tienes grupos guardados' : 'Sin coincidencias en grupos guardados'}</h3>
+        <p>Pulsa el botón <strong>📦</strong> en cualquier grupo o tema del índice para guardarlo, cerrar sus pestañas (0 MB RAM) y restaurarlo cuando lo necesites.</p>
+      </div>
+    `;
+    return;
+  }
+
+  dom.savedGroupsContainer.innerHTML = filtered
+    .map((grp) => {
+      const isCollapsed = state.collapsedSavedGroups.has(grp.id);
+      const count = (grp.tabs || []).length;
+      const countLabel = `${count} ${count === 1 ? 'pestaña' : 'pestañas'}`;
+
+      const rowsHtml = (grp.tabs || [])
+        .map((tab, idx) => {
+          const favHtml =
+            tab.favIconUrl && /^https?:|^data:image\//i.test(tab.favIconUrl)
+              ? `<img class="tab-favicon" src="${escapeHtml(tab.favIconUrl)}" alt="" loading="lazy" />`
+              : `<span class="tab-favicon-fallback">🌐</span>`;
+
+          return `<li class="tab-row">
+            ${favHtml}
+            <div class="tab-main" data-sg-open-url="${escapeHtml(tab.url)}">
+              <div class="tab-title">${escapeHtml(tab.title)}</div>
+              <div class="tab-url">${escapeHtml(tab.url)}</div>
+            </div>
+            <div class="tab-badges">
+              ${tab.cleanHostname ? `<span class="chip">${escapeHtml(tab.cleanHostname)}</span>` : ''}
+            </div>
+            <div class="tab-row-actions">
+              <button class="icon-mini-btn" data-sg-open-url="${escapeHtml(tab.url)}" type="button" title="Abrir solo esta pestaña">↗</button>
+              <button class="icon-mini-btn danger" data-sg-remove-tab="${escapeHtml(grp.id)}" data-sg-tab-idx="${idx}" type="button" title="Quitar enlace de este grupo guardado">✕</button>
+            </div>
+          </li>`;
+        })
+        .join('');
+
+      return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}">
+        <header class="cat-header" data-sg-toggle="${escapeHtml(grp.id)}" style="border-left: 4px solid ${escapeHtml(grp.accentHex || '#3b82f6')}">
+          <div class="cat-title-wrap">
+            <span class="cat-chevron">▾</span>
+            <h2><span>${escapeHtml(grp.icon || '📦')}</span> ${escapeHtml(grp.name)}</h2>
+            <span class="pill pill-tabs">${escapeHtml(countLabel)}</span>
+            <span class="cat-meta-text cat-domains-sub">${escapeHtml(formatDate(grp.savedAt))}</span>
+          </div>
+          <div class="cat-header-right">
+            <button class="btn btn-primary btn-sm" data-sg-restore-here="${escapeHtml(grp.id)}" type="button" title="Reabrir todas las pestañas como Chrome Tab Group en esta ventana">🔄 Restaurar grupo</button>
+            <button class="btn btn-secondary btn-sm" data-sg-restore-window="${escapeHtml(grp.id)}" type="button" title="Reabrir como Chrome Tab Group en una ventana nueva">🪟 Ventana nueva</button>
+            <button class="btn btn-secondary btn-sm" data-sg-rename="${escapeHtml(grp.id)}" type="button" title="Renombrar grupo guardado">✏️</button>
+            <button class="btn btn-secondary btn-sm" data-sg-delete="${escapeHtml(grp.id)}" type="button" title="Eliminar grupo guardado">🗑️</button>
+          </div>
+        </header>
+        <ul class="tab-list">${rowsHtml}</ul>
+      </article>`;
+    })
+    .join('');
+
+  attachFaviconFallbacks(dom.savedGroupsContainer);
+}
+
 function renderDuplicatesView() {
   const index = state.liveIndex;
   const duplicates = index?.duplicates || [];
@@ -1058,6 +1177,7 @@ function switchView(viewName) {
   dom.viewTopics.classList.toggle('hidden', viewName !== 'topics');
   dom.viewMemory.classList.toggle('hidden', viewName !== 'memory');
   dom.viewReadLater.classList.toggle('hidden', viewName !== 'readlater');
+  dom.viewSavedGroups.classList.toggle('hidden', viewName !== 'savedgroups');
   dom.viewDuplicates.classList.toggle('hidden', viewName !== 'duplicates');
   dom.viewSnapshots.classList.toggle('hidden', viewName !== 'snapshots');
 }
@@ -1108,6 +1228,7 @@ function renderAll() {
   renderTopicsView(filtered);
   renderMemoryView();
   renderReadLaterView();
+  renderSavedGroupsView();
   renderDuplicatesView();
   renderSnapshotsView();
   renderTopicsEditorList();
@@ -1191,6 +1312,37 @@ async function openBookmarksModal(options = {}) {
 
 function closeBookmarksModal() {
   dom.modalBookmarks.classList.add('hidden');
+}
+
+// --- Modal Archivar grupo (guardar y cerrar pestañas) ---
+
+function updateArchiveModalUI() {
+  const willClose = dom.archiveCloseTabs.checked;
+  dom.archiveKeepPinnedWrap.classList.toggle('hidden', !willClose);
+  dom.btnSubmitArchive.textContent = willClose
+    ? '📦 Guardar y cerrar pestañas'
+    : '📦 Guardar copia del grupo';
+}
+
+function openArchiveGroupModal(cat) {
+  if (!cat) return;
+  state.archivingCategory = cat;
+  const count = (cat.tabs || []).length;
+  dom.archiveGroupSummary.innerHTML = `Grupo: <strong>${escapeHtml(cat.icon)} ${escapeHtml(
+    cat.name
+  )}</strong> · <strong>${count}</strong> ${count === 1 ? 'pestaña' : 'pestañas'}. Podrás restaurarlo en cualquier momento con su nombre y Chrome Tab Group.`;
+  dom.archiveGroupName.value = cat.name;
+  dom.archiveGroupColor.value = cat.tabGroupColor || 'blue';
+  dom.archiveCloseTabs.checked = true;
+  dom.archiveKeepPinned.checked = true;
+  updateArchiveModalUI();
+  dom.modalArchiveGroup.classList.remove('hidden');
+  dom.archiveGroupName.select();
+}
+
+function closeArchiveGroupModal() {
+  dom.modalArchiveGroup.classList.add('hidden');
+  state.archivingCategory = null;
 }
 
 // --- Drag & Drop de pestañas entre temas (solo en TabIndex hasta aplicar) ---
@@ -2175,8 +2327,187 @@ function bindEvents() {
     showToast(`Tema cambiado a: ${labels[next]}`);
   });
 
+  // --- Modal Archivar grupo ---
+  dom.btnCloseArchiveModal.addEventListener('click', closeArchiveGroupModal);
+  dom.btnCancelArchive.addEventListener('click', closeArchiveGroupModal);
+  dom.modalArchiveGroup.addEventListener('click', (e) => {
+    if (e.target === dom.modalArchiveGroup) closeArchiveGroupModal();
+  });
+  dom.archiveCloseTabs.addEventListener('change', updateArchiveModalUI);
+
+  dom.formArchiveGroup.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cat = state.archivingCategory;
+    if (!cat) return;
+    const name = dom.archiveGroupName.value.trim() || cat.name;
+    const color = dom.archiveGroupColor.value || cat.tabGroupColor || 'blue';
+    const shouldClose = dom.archiveCloseTabs.checked;
+    const keepPinned = dom.archiveKeepPinned.checked;
+
+    dom.btnSubmitArchive.disabled = true;
+    try {
+      const saved = await saveArchivedGroup(cat, { name, color, icon: cat.icon });
+      state.savedGroups = saved.groups;
+
+      let closedNote = '';
+      if (shouldClose && saved.sourceTabIds.length > 0) {
+        const closeRes = await closeTabsSafely(saved.sourceTabIds, { skipPinned: keepPinned });
+        closedNote = ` y ${closeRes.closedCount} pestañas cerradas (RAM liberada)`;
+      }
+
+      closeArchiveGroupModal();
+      await scanAndRefresh(false);
+      showToast(`📦 Grupo "${saved.group.name}" guardado (${saved.group.tabs.length} pestañas)${closedNote}.`);
+    } catch (err) {
+      showToast(`No se pudo guardar el grupo: ${err.message}`, true);
+    } finally {
+      dom.btnSubmitArchive.disabled = false;
+    }
+  });
+
+  // --- Interacciones en Vista Grupos guardados ---
+  dom.btnExportSavedGroups.addEventListener('click', () => {
+    if (state.savedGroups.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadFile(
+      exportSavedGroupsJson(state.savedGroups),
+      `tabindex-grupos-guardados-${stamp}.json`,
+      'application/json;charset=utf-8'
+    );
+    showToast('Respaldo JSON de grupos guardados descargado.');
+  });
+
+  dom.btnImportSavedGroups.addEventListener('click', () => {
+    dom.inputImportSavedGroups.value = '';
+    dom.inputImportSavedGroups.click();
+  });
+
+  dom.inputImportSavedGroups.addEventListener('change', async () => {
+    const file = dom.inputImportSavedGroups.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseSavedGroupsImport(text);
+      const res = await importSavedGroups(parsed);
+      state.savedGroups = res.groups;
+      renderAll();
+      showToast(`⬆ ${res.addedCount} grupos importados correctamente.`);
+    } catch (err) {
+      showToast(`Error al importar JSON: ${err.message}`, true);
+    }
+  });
+
+  dom.savedGroupsContainer.addEventListener('click', async (e) => {
+    const restoreHereBtn = e.target.closest('[data-sg-restore-here]');
+    if (restoreHereBtn) {
+      e.stopPropagation();
+      const grp = state.savedGroups.find((g) => g.id === restoreHereBtn.dataset.sgRestoreHere);
+      if (!grp) return;
+      restoreHereBtn.disabled = true;
+      try {
+        const res = await restoreSavedGroup(grp, { inNewWindow: false, createTabGroup: true });
+        await scanAndRefresh(false);
+        showToast(`🔄 Grupo "${grp.name}" restaurado (${res.restoredCount} pestañas en Tab Group).`);
+      } catch (err) {
+        showToast(`Error al restaurar grupo: ${err.message}`, true);
+      } finally {
+        restoreHereBtn.disabled = false;
+      }
+      return;
+    }
+
+    const restoreWinBtn = e.target.closest('[data-sg-restore-window]');
+    if (restoreWinBtn) {
+      e.stopPropagation();
+      const grp = state.savedGroups.find((g) => g.id === restoreWinBtn.dataset.sgRestoreWindow);
+      if (!grp) return;
+      restoreWinBtn.disabled = true;
+      try {
+        const res = await restoreSavedGroup(grp, { inNewWindow: true, createTabGroup: true });
+        await scanAndRefresh(false);
+        showToast(`🪟 Grupo "${grp.name}" restaurado en nueva ventana (${res.restoredCount} pestañas).`);
+      } catch (err) {
+        showToast(`Error al restaurar en nueva ventana: ${err.message}`, true);
+      } finally {
+        restoreWinBtn.disabled = false;
+      }
+      return;
+    }
+
+    const renameBtn = e.target.closest('[data-sg-rename]');
+    if (renameBtn) {
+      e.stopPropagation();
+      const grp = state.savedGroups.find((g) => g.id === renameBtn.dataset.sgRename);
+      if (!grp) return;
+      const nextName = window.prompt('Nuevo nombre del grupo guardado:', grp.name);
+      if (nextName && nextName.trim()) {
+        state.savedGroups = await renameSavedGroup(grp.id, nextName.trim());
+        renderAll();
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-sg-delete]');
+    if (delBtn) {
+      e.stopPropagation();
+      state.savedGroups = await deleteSavedGroup(delBtn.dataset.sgDelete);
+      renderAll();
+      showToast('Grupo guardado eliminado.');
+      return;
+    }
+
+    const removeTabBtn = e.target.closest('[data-sg-remove-tab]');
+    if (removeTabBtn) {
+      const grpId = removeTabBtn.dataset.sgRemoveTab;
+      const idx = Number(removeTabBtn.dataset.sgTabIdx);
+      state.savedGroups = await removeTabFromSavedGroup(grpId, idx);
+      renderAll();
+      return;
+    }
+
+    const openUrlEl = e.target.closest('[data-sg-open-url]');
+    if (openUrlEl) {
+      await openUrl(openUrlEl.dataset.sgOpenUrl);
+      return;
+    }
+
+    const toggleHeader = e.target.closest('[data-sg-toggle]');
+    if (toggleHeader) {
+      const id = toggleHeader.dataset.sgToggle;
+      if (state.collapsedSavedGroups.has(id)) state.collapsedSavedGroups.delete(id);
+      else state.collapsedSavedGroups.add(id);
+      renderSavedGroupsView();
+    }
+  });
+
   // --- Interacciones en Vista Índice por tema ---
   dom.topicsContainer.addEventListener('click', async (e) => {
+    const discardCatBtn = e.target.closest('[data-discard-category]');
+    if (discardCatBtn) {
+      e.stopPropagation();
+      const cat = state.liveIndex?.categories.find((c) => c.id === discardCatBtn.dataset.discardCategory);
+      if (!cat) return;
+      const ids = cat.tabs.map((t) => t.id);
+      const res = await discardTabs(ids, { skipPinned: true, skipAudible: true });
+      await scanAndRefresh(false);
+      if (res.discardedCount > 0) {
+        const skippedNote =
+          res.skippedCount > 0 ? ` (${res.skippedCount} activa/fijada/ya hibernada conservada)` : '';
+        showToast(`💤 ${res.discardedCount} pestañas de "${cat.name}" hibernadas sin cerrar${skippedNote}.`);
+      } else {
+        showToast(`No había pestañas elegibles para hibernar en "${cat.name}".`);
+      }
+      return;
+    }
+
+    const archiveCatBtn = e.target.closest('[data-archive-category]');
+    if (archiveCatBtn) {
+      e.stopPropagation();
+      const cat = state.liveIndex?.categories.find((c) => c.id === archiveCatBtn.dataset.archiveCategory);
+      if (cat) openArchiveGroupModal(cat);
+      return;
+    }
+
     const editCatBtn = e.target.closest('[data-edit-category]');
     if (editCatBtn) {
       e.stopPropagation();
@@ -2774,6 +3105,7 @@ async function init() {
     customTopics,
     manualTabAssignments,
     windowLayouts,
+    savedGroups,
     snapshots,
     readLaterItems,
     aiConfig,
@@ -2783,6 +3115,7 @@ async function init() {
     getCustomTopics(),
     getManualTabAssignments(),
     getWindowLayouts(),
+    getSavedGroups(),
     getSnapshots(),
     getReadLaterItems(),
     getAIConfig(),
@@ -2793,6 +3126,7 @@ async function init() {
   state.customTopics = customTopics;
   state.manualTabAssignments = manualTabAssignments;
   state.windowLayouts = windowLayouts;
+  state.savedGroups = savedGroups;
   state.snapshots = snapshots;
   state.readLaterItems = readLaterItems;
   state.aiConfig = aiConfig;
