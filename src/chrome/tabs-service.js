@@ -165,3 +165,101 @@ export async function ensureHostPermission(originPattern) {
   if (hasPermission) return true;
   return chrome.permissions.request({ origins: [originPattern] });
 }
+
+/**
+ * Lee la memoria RAM física total y disponible del sistema (chrome.system.memory).
+ */
+export async function getSystemMemoryInfo() {
+  if (!chrome.system?.memory?.getInfo) {
+    return null;
+  }
+  try {
+    const info = await chrome.system.memory.getInfo();
+    const totalBytes = Number(info.capacity || 0);
+    const availableBytes = Number(info.availableCapacity || 0);
+    const usedBytes = Math.max(0, totalBytes - availableBytes);
+    const usedPercent = totalBytes > 0 ? Math.round((usedBytes / totalBytes) * 100) : 0;
+    return {
+      totalBytes,
+      availableBytes,
+      usedBytes,
+      usedPercent,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hiberna (descarta de memoria RAM sin cerrar) las pestañas indicadas usando chrome.tabs.discard().
+ * Omite pestañas activas, ya hibernadas, propias de TabIndex y (por defecto) fijadas o con audio.
+ */
+export async function discardTabs(tabIds, options = {}) {
+  const { skipPinned = true, skipAudible = true } = options;
+  const idSet = new Set((tabIds || []).filter((id) => typeof id === 'number'));
+  if (idSet.size === 0) return { discardedCount: 0, skippedCount: 0 };
+
+  const extensionId = chrome.runtime.id;
+  const liveTabs = await chrome.tabs.query({});
+  let discardedCount = 0;
+  let skippedCount = 0;
+
+  for (const tab of liveTabs) {
+    if (!idSet.has(tab.id)) continue;
+    const url = tab.url || tab.pendingUrl || '';
+    if (
+      isOwnExtensionUrl(url, extensionId) ||
+      tab.active ||
+      tab.discarded ||
+      (skipPinned && tab.pinned) ||
+      (skipAudible && tab.audible)
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    try {
+      await chrome.tabs.discard(tab.id);
+      discardedCount += 1;
+    } catch {
+      skippedCount += 1;
+    }
+  }
+
+  return { discardedCount, skippedCount };
+}
+
+/**
+ * Cierra un conjunto de pestañas de forma segura, respetando opcionalmente pestañas fijadas
+ * y excluyendo siempre las pestañas propias de TabIndex.
+ */
+export async function closeTabsSafely(tabIds, options = {}) {
+  const { skipPinned = true, skipActive = false } = options;
+  const idSet = new Set((tabIds || []).filter((id) => typeof id === 'number'));
+  if (idSet.size === 0) return { closedCount: 0, skippedCount: 0 };
+
+  const extensionId = chrome.runtime.id;
+  const liveTabs = await chrome.tabs.query({});
+  const toClose = [];
+  let skippedCount = 0;
+
+  for (const tab of liveTabs) {
+    if (!idSet.has(tab.id)) continue;
+    const url = tab.url || tab.pendingUrl || '';
+    if (
+      isOwnExtensionUrl(url, extensionId) ||
+      (skipPinned && tab.pinned) ||
+      (skipActive && tab.active)
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+    toClose.push(tab.id);
+  }
+
+  if (toClose.length > 0) {
+    await chrome.tabs.remove(toClose);
+  }
+
+  return { closedCount: toClose.length, skippedCount };
+}

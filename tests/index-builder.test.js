@@ -72,3 +72,29 @@ test('filterIndex filtra por búsqueda, ventana y duplicados sin mutar el índic
   const onlyDups = filterIndex(index, { onlyDuplicates: true });
   assert.equal(onlyDups.filteredSummary.visibleTabs, 4);
 });
+
+test('buildTabIndex preserva estados de memoria y último acceso de Chrome', () => {
+  const ts = 1765980000000;
+  const index = buildTabIndex([
+    {
+      id: 1,
+      tabs: [
+        {
+          id: 99,
+          title: 'Docs',
+          url: 'https://docs.google.com/document/d/1',
+          discarded: true,
+          frozen: false,
+          audible: true,
+          lastAccessed: ts,
+        },
+      ],
+    },
+  ]);
+
+  const tab = index.categories[0].tabs[0];
+  assert.equal(tab.discarded, true);
+  assert.equal(tab.frozen, false);
+  assert.equal(tab.audible, true);
+  assert.equal(tab.lastAccessed, ts);
+});

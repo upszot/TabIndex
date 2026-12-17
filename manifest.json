@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
   "name": "TabIndex — Índice Temático de Pestañas",
-  "version": "1.0.0",
-  "description": "Analiza todas las ventanas y pestañas abiertas de Chrome, las cataloga por tema y genera un índice interactivo y exportable.",
+  "version": "1.0.1",
+  "description": "Analiza todas las ventanas y pestañas abiertas de Chrome, las cataloga por tema, gestiona el consumo de RAM y archiva en Favoritos o Leer más tarde.",
   "permissions": [
     "tabs",
     "tabGroups",
-    "storage"
+    "storage",
+    "bookmarks",
+    "readingList",
+    "system.memory"
   ],
   "optional_host_permissions": [
     "https://generativelanguage.googleapis.com/*",

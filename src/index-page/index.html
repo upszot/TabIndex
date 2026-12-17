@@ -23,6 +23,14 @@
           <span>📑 Índice por tema</span>
           <span class="pill" id="nav-count-tabs">0</span>
         </button>
+        <button class="nav-btn" data-view="memory" type="button">
+          <span>⚡ Memoria y RAM</span>
+          <span class="pill" id="nav-count-ram">0</span>
+        </button>
+        <button class="nav-btn" data-view="readlater" type="button">
+          <span>📥 Leer más tarde</span>
+          <span class="pill" id="nav-count-readlater">0</span>
+        </button>
         <button class="nav-btn" data-view="duplicates" type="button">
           <span>🔁 Duplicados</span>
           <span class="pill pill-warn" id="nav-count-dups">0</span>
@@ -75,6 +83,9 @@
           <button id="btn-ai-refine" class="btn btn-ai" type="button" title="Refinar temas con IA opcional">
             ✨ IA
           </button>
+          <button id="btn-open-bookmarks" class="btn btn-bookmarks" type="button" title="Guardar el índice ordenado en Favoritos (con opción de cerrar pestañas)">
+            ⭐ Favoritos
+          </button>
 
           <div class="dropdown" id="dropdown-group">
             <button id="btn-group-menu" class="btn btn-secondary" type="button" title="Organizar pestañas reales en Chrome Tab Groups">
@@ -124,6 +135,7 @@
         <div class="metric-item"><strong id="m-tabs">0</strong> pestañas</div>
         <div class="metric-item"><strong id="m-categories">0</strong> temas</div>
         <div class="metric-item"><strong id="m-duplicates">0</strong> copias duplicadas</div>
+        <div class="metric-item" id="m-ram-chip"><strong id="m-ram-active">0</strong> activas en RAM</div>
         <div class="metric-item metric-right" id="m-updated"></div>
       </section>
 
@@ -134,7 +146,75 @@
           <div id="topics-container" class="topics-container"></div>
         </section>
 
-        <!-- Vista 2: Duplicados -->
+        <!-- Vista 2: Memoria y RAM -->
+        <section id="view-memory" class="view-section hidden">
+          <div class="section-toolbar">
+            <div>
+              <h2>⚡ Memoria RAM e Inactividad</h2>
+              <p class="section-desc">
+                Identifica qué pestañas consumen más memoria o llevan horas/días abiertas sin usarse para hibernarlas o archivarlas.
+              </p>
+            </div>
+            <div class="dup-controls">
+              <select id="memory-sort-select" aria-label="Ordenar pestañas por memoria">
+                <option value="impact">Mayor impacto (RAM + inactividad)</option>
+                <option value="memory">Mayor consumo estimado (MB)</option>
+                <option value="idle">Más tiempo sin usar</option>
+              </select>
+              <label class="inline-check">
+                <input id="memory-hide-discarded" type="checkbox" />
+                <span>Ocultar hibernadas</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="system-memory-card" class="memory-hero-card"></div>
+
+          <div class="memory-actions-bar">
+            <button id="btn-discard-idle" class="btn btn-primary" type="button">
+              💤 Hibernar inactivas (&gt; 1 h)
+            </button>
+            <button id="btn-discard-all" class="btn btn-secondary" type="button">
+              💤 Hibernar todas (salvo actual y fijadas)
+            </button>
+            <button id="btn-readlater-old" class="btn btn-secondary" type="button">
+              📥 Enviar inactivas (&gt; 24 h) a Leer más tarde y cerrar
+            </button>
+            <button id="btn-bookmark-and-close-all" class="btn btn-bookmarks" type="button">
+              ⭐ Archivar todo en Favoritos y cerrar
+            </button>
+          </div>
+
+          <div id="memory-list-container" class="memory-list-container"></div>
+        </section>
+
+        <!-- Vista 3: Leer más tarde -->
+        <section id="view-readlater" class="view-section hidden">
+          <div class="section-toolbar">
+            <div>
+              <h2>📥 Bandeja "Leer más tarde"</h2>
+              <p class="section-desc">
+                Guarda aquí las pestañas que quieres leer después y ciérralas de Chrome (0 MB de RAM) sin perderlas ni llenar tu barra.
+              </p>
+            </div>
+            <div class="dup-controls">
+              <div class="segmented" role="group" aria-label="Filtro de lectura">
+                <button class="seg-btn active" data-rl-filter="pending" type="button">Pendientes</button>
+                <button class="seg-btn" data-rl-filter="read" type="button">Leídos</button>
+                <button class="seg-btn" data-rl-filter="all" type="button">Todos</button>
+              </div>
+              <button id="btn-sync-chrome-rl" class="btn btn-secondary" type="button" title="Copiar pendientes a la Lista de lectura nativa de Chrome">
+                📖 Enviar a Reading List
+              </button>
+              <button id="btn-clear-rl-read" class="btn btn-secondary" type="button">
+                Limpiar leídos
+              </button>
+            </div>
+          </div>
+          <div id="readlater-container" class="topics-container"></div>
+        </section>
+
+        <!-- Vista 4: Duplicados -->
         <section id="view-duplicates" class="view-section hidden">
           <div class="section-toolbar">
             <div>
@@ -154,7 +234,7 @@
           <div id="duplicates-container" class="duplicates-container"></div>
         </section>
 
-        <!-- Vista 3: Snapshots -->
+        <!-- Vista 5: Snapshots -->
         <section id="view-snapshots" class="view-section hidden">
           <div class="section-toolbar">
             <div>
@@ -168,6 +248,73 @@
           <div id="snapshots-container" class="snapshots-container"></div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <!-- Modal: Guardar en Favoritos (Bookmarks) -->
+  <div id="modal-bookmarks" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-bookmarks-title">
+    <div class="modal-card modal-card-md">
+      <header class="modal-header">
+        <h2 id="modal-bookmarks-title">⭐ Guardar índice en Favoritos</h2>
+        <button id="btn-close-bookmarks-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-save-bookmarks" class="modal-body">
+        <div id="bookmarks-scope-summary" class="scope-box"></div>
+
+        <fieldset class="radio-group">
+          <legend>Cómo organizar las carpetas</legend>
+          <label class="radio-card">
+            <input type="radio" name="bookmark-mode" value="merge" checked />
+            <div>
+              <strong>Carpetas fijas por tema (<code>TabIndex / Tema</code>)</strong>
+              <div class="radio-desc">Recomendado: reutiliza tus carpetas por tema y omite URLs ya guardadas para no duplicar.</div>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="bookmark-mode" value="dated" />
+            <div>
+              <strong>Carpeta nueva por sesión (<code>TabIndex / Fecha / Tema</code>)</strong>
+              <div class="radio-desc">Crea una subcarpeta independiente con la fecha y hora de hoy para esta sesión.</div>
+            </div>
+          </label>
+        </fieldset>
+
+        <div class="form-row">
+          <label class="grow">
+            Ubicación en Favoritos
+            <select id="bm-parent-folder"></select>
+          </label>
+          <label class="grow">
+            Carpeta raíz
+            <input id="bm-root-name" type="text" value="TabIndex" required />
+          </label>
+        </div>
+
+        <label class="full-width hidden" id="bm-session-name-wrap">
+          Nombre de la subcarpeta de sesión
+          <input id="bm-session-name" type="text" placeholder="Ej. Investigación 17/12" />
+        </label>
+
+        <div class="divider-box">
+          <label class="checkbox-row">
+            <input id="bm-close-tabs" type="checkbox" />
+            <span><strong>Cerrar las pestañas guardadas</strong> al finalizar para liberar memoria RAM</span>
+          </label>
+          <label class="checkbox-row indent-check" id="bm-keep-pinned-wrap">
+            <input id="bm-keep-pinned" type="checkbox" checked />
+            <span>Conservar abiertas las pestañas fijadas (pinned)</span>
+          </label>
+          <label class="checkbox-row" id="bm-sync-rl-wrap">
+            <input id="bm-sync-reading-list" type="checkbox" />
+            <span>Enviar también a la <strong>Lista de lectura nativa de Chrome</strong></span>
+          </label>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-bookmarks" class="btn btn-secondary" type="button">Cancelar</button>
+          <button id="btn-submit-bookmarks" class="btn btn-bookmarks" type="submit">⭐ Guardar en Favoritos</button>
+        </div>
+      </form>
     </div>
   </div>
 

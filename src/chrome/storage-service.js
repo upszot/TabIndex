@@ -3,14 +3,18 @@
  * snapshots históricos, configuración de IA y preferencias de interfaz.
  */
 
+import { normalizeUrlForDedup } from '../core/url-utils.js';
+
 const STORAGE_KEYS = {
   CUSTOM_RULES: 'tabindex_custom_rules',
   SNAPSHOTS: 'tabindex_snapshots',
   AI_CONFIG: 'tabindex_ai_config',
   PREFERENCES: 'tabindex_preferences',
+  READ_LATER: 'tabindex_read_later',
 };
 
 const MAX_SNAPSHOTS = 50;
+const MAX_READ_LATER = 1000;
 
 export const DEFAULT_AI_CONFIG = {
   provider: 'gemini',
@@ -25,6 +29,9 @@ export const DEFAULT_PREFERENCES = {
   sortCategoriesBy: 'count', // 'count' | 'alpha'
   dedupMode: 'normalized', // 'normalized' | 'exact'
   ignoreHash: true,
+  bookmarkMode: 'merge', // 'merge' | 'dated'
+  bookmarkRootName: 'TabIndex',
+  syncChromeReadingList: false,
 };
 
 function generateId(prefix) {
@@ -151,4 +158,97 @@ export async function savePreferences(partialPrefs) {
   const merged = { ...current, ...partialPrefs };
   await chrome.storage.local.set({ [STORAGE_KEYS.PREFERENCES]: merged });
   return merged;
+}
+
+// --- Bandeja "Leer más tarde" ---
+
+export async function getReadLaterItems() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.READ_LATER);
+  return Array.isArray(data[STORAGE_KEYS.READ_LATER]) ? data[STORAGE_KEYS.READ_LATER] : [];
+}
+
+/**
+ * Agrega una o más pestañas a la bandeja "Leer más tarde", deduplicando por URL normalizada.
+ */
+export async function addTabsToReadLater(tabs) {
+  const existing = await getReadLaterItems();
+  const existingByKey = new Map(existing.map((item) => [item.dedupKey, item]));
+  const now = new Date().toISOString();
+
+  let addedCount = 0;
+  let skippedDuplicateCount = 0;
+  const newItems = [];
+
+  for (const tab of tabs || []) {
+    const url = (tab.url || '').trim();
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    const dedupKey = tab.dedupKey || normalizeUrlForDedup(url);
+
+    if (existingByKey.has(dedupKey)) {
+      // Si ya existía pero estaba marcado como leído, lo reactivamos como pendiente
+      const prev = existingByKey.get(dedupKey);
+      if (prev.read) {
+        prev.read = false;
+        prev.readAt = null;
+        prev.savedAt = now;
+        addedCount += 1;
+      } else {
+        skippedDuplicateCount += 1;
+      }
+      continue;
+    }
+
+    const cat = tab.category || {};
+    const entry = {
+      id: generateId('rl'),
+      title: (tab.title || url).trim(),
+      url,
+      dedupKey,
+      cleanHostname: tab.cleanHostname || '',
+      favIconUrl: tab.favIconUrl || '',
+      categoryId: cat.categoryId || tab.categoryId || 'otros',
+      categoryName: cat.categoryName || tab.categoryName || 'Otros / Sin Clasificar',
+      categoryIcon: cat.icon || tab.categoryIcon || '📁',
+      categoryAccentHex: cat.accentHex || tab.categoryAccentHex || '#64748b',
+      savedAt: now,
+      read: false,
+      readAt: null,
+    };
+    existingByKey.set(dedupKey, entry);
+    newItems.push(entry);
+    addedCount += 1;
+  }
+
+  const updated = [...newItems, ...existing].slice(0, MAX_READ_LATER);
+  await chrome.storage.local.set({ [STORAGE_KEYS.READ_LATER]: updated });
+
+  return {
+    items: updated,
+    addedCount,
+    skippedDuplicateCount,
+  };
+}
+
+export async function setReadLaterStatus(itemId, isRead) {
+  const items = await getReadLaterItems();
+  const now = new Date().toISOString();
+  const updated = items.map((item) =>
+    item.id === itemId ? { ...item, read: Boolean(isRead), readAt: isRead ? now : null } : item
+  );
+  await chrome.storage.local.set({ [STORAGE_KEYS.READ_LATER]: updated });
+  return updated;
+}
+
+export async function deleteReadLaterItem(itemId) {
+  const items = await getReadLaterItems();
+  const updated = items.filter((item) => item.id !== itemId);
+  await chrome.storage.local.set({ [STORAGE_KEYS.READ_LATER]: updated });
+  return updated;
+}
+
+export async function clearReadLaterReadItems() {
+  const items = await getReadLaterItems();
+  const updated = items.filter((item) => !item.read);
+  await chrome.storage.local.set({ [STORAGE_KEYS.READ_LATER]: updated });
+  return updated;
 }

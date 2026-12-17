@@ -192,10 +192,58 @@ body {
   gap: 8px;
 }
 
-.quick-grid {
+.quick-grid-2 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
+}
+
+.ram-mini {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ram-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+}
+
+.ram-mini-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ram-mini-val {
+  font-weight: 700;
+}
+
+.ram-mini-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.ram-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.ram-mini-fill.warn {
+  background: #f59e0b;
+}
+
+.ram-mini-fill.critical {
+  background: #ef4444;
 }
 
 .btn {

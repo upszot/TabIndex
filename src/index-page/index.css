@@ -373,6 +373,15 @@ input[type="password"] {
   background: var(--danger-hover);
 }
 
+.btn-bookmarks {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.btn-bookmarks:hover:not(:disabled) {
+  background: #b45309;
+}
+
 .btn-icon {
   padding: 8px 10px;
   background: var(--surface-alt);
@@ -802,6 +811,250 @@ input[type="password"] {
 
 .modal-card-sm {
   max-width: 440px;
+}
+
+.modal-card-md {
+  max-width: 560px;
+}
+
+/* Vista Memoria y RAM */
+.memory-hero-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ram-bar-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ram-bar-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.ram-bar-numbers {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ram-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.ram-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.ram-progress-fill.warn {
+  background: #f59e0b;
+}
+
+.ram-progress-fill.critical {
+  background: var(--danger);
+}
+
+.ram-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ram-stat-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.ram-stat-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.ram-stat-label {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.ram-disclaimer {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.memory-actions-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.memory-list-container {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.ram-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  min-width: 72px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.ram-tier-very-high {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+
+.ram-tier-high {
+  background: rgba(249, 115, 22, 0.15);
+  color: #ea580c;
+}
+
+.ram-tier-medium {
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+
+.ram-tier-light {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.ram-tier-discarded {
+  background: var(--surface-alt);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+:root[data-theme="dark"] .ram-tier-very-high { color: #f87171; }
+:root[data-theme="dark"] .ram-tier-high { color: #fb923c; }
+:root[data-theme="dark"] .ram-tier-medium { color: #60a5fa; }
+:root[data-theme="dark"] .ram-tier-light { color: #34d399; }
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* Segmented filter (Leer más tarde) */
+.segmented {
+  display: inline-flex;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 2px;
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.rl-item-read .tab-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+/* Modal Favoritos */
+.scope-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+}
+
+.radio-group {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.radio-group legend {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.radio-card input[type="radio"] {
+  margin-top: 3px;
+}
+
+.radio-desc {
+  font-size: 0.77rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.divider-box {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.indent-check {
+  margin-left: 24px;
+  font-size: 0.8rem;
+  color: var(--muted);
 }
 
 .modal-header {
