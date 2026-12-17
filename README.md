@@ -28,6 +28,9 @@ Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que anal
 - **Respeto a grupos manuales y editor de temas**:
   - Detecta tus **Chrome Tab Groups manuales** existentes (por ejemplo un grupo `PERT` de trabajo) y los conserva intactos sin reclasificarlos automáticamente.
   - Permite **crear y editar temas** (nombre, icono, color, dominios y palabras clave), **mover pestañas** de un tema a otro (`↪️`) y renombrar/recolorear tus grupos de Chrome en vivo (`✏️`).
+- **Re-análisis selectivo de grupos (`☑` + `🔍 Re-analizar seleccionados`)**:
+  - Tilda uno o varios grupos (incluidos tus **Chrome Tab Groups** ya existentes) para volver a analizar sus pestañas con el motor local o IA sin tocar los grupos no tildados.
+  - Previsualiza qué pestañas se moverán de grupo, edita los nombres y colores propuestos y aplica los cambios directo en tus Chrome Tab Groups (o solo en TabIndex).
 - **Hibernación por grupo (`💤`) y archivo/restauración de grupos (`📦 Grupos guardados`)**:
   - Hiberna un grupo/tema completo en 1 clic sin cerrar sus pestañas para liberar RAM al instante.
   - Archiva cualquier grupo (`📦`) cerrando sus pestañas (0 MB de RAM) y restáuralo cuando quieras en 1 clic como un **Chrome Tab Group** (en la ventana actual o en ventana nueva), con exportación/importación JSON.

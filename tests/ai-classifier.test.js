@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyTabsWithAI, extractJsonFromModelText } from '../src/core/ai-classifier.js';
+import {
+  classifyTabsWithAI,
+  extractJsonFromModelText,
+  reanalyzeTabsWithAI,
+} from '../src/core/ai-classifier.js';
 
 test('extractJsonFromModelText extrae JSON crudo y dentro de bloques markdown', () => {
   assert.deepEqual(extractJsonFromModelText('{"assignments":[{"id":1,"category":"Dev"}]}'), {
@@ -95,4 +99,43 @@ test('classifyTabsWithAI soporta OpenAI y maneja errores HTTP y falta de API key
       ),
     /HTTP 429/
   );
+});
+
+test('reanalyzeTabsWithAI envía currentGroup y URLs sanitizadas para re-evaluar grupos seleccionados', async () => {
+  let sentPrompt = '';
+  const mockFetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    sentPrompt = body.contents[0].parts[0].text;
+    return {
+      ok: true,
+      async json() {
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [{ text: '{"assignments":[{"id":2,"category":"Kubernetes"}]}' }],
+              },
+            },
+          ],
+        };
+      },
+    };
+  };
+
+  const res = await reanalyzeTabsWithAI(
+    [
+      {
+        id: 2,
+        currentGroupName: 'Grupo Viejo',
+        title: 'K8s Pods',
+        url: 'https://kubernetes.io/docs/concepts?secret=HIDE_ME',
+      },
+    ],
+    { provider: 'gemini', apiKey: 'key-1', stripQuery: true },
+    { fetchImpl: mockFetch, existingGroupNames: ['Pert', 'IA'] }
+  );
+
+  assert.equal(sentPrompt.includes('Grupo Viejo'), true);
+  assert.equal(sentPrompt.includes('HIDE_ME'), false);
+  assert.equal(res.overrides.get(2).categoryName, 'Kubernetes');
 });
