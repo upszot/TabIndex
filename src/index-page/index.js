@@ -11,19 +11,25 @@ import {
   addTabsToReadLater,
   clearReadLaterReadItems,
   deleteCustomRule,
+  deleteCustomTopic,
   deleteReadLaterItem,
   deleteSnapshot,
   getAIConfig,
   getCustomRules,
+  getCustomTopics,
+  getManualTabAssignments,
   getPreferences,
   getReadLaterItems,
   getSnapshots,
+  removeManualTabAssignment,
   renameSnapshot,
   saveAIConfig,
   savePreferences,
   saveSnapshot,
+  setManualTabAssignment,
   setReadLaterStatus,
   toggleCustomRule,
+  upsertCustomTopic,
 } from '../chrome/storage-service.js';
 import {
   closeTabs,
@@ -31,15 +37,17 @@ import {
   discardTabs,
   ensureHostPermission,
   focusTab,
+  getChromeTabGroups,
   getSystemMemoryInfo,
   groupTabsByCategory,
   openUrl,
   openUrlsInNewWindow,
   scanAllWindows,
   ungroupAllTabs,
+  updateChromeTabGroups,
 } from '../chrome/tabs-service.js';
 import { AI_PROVIDERS, classifyTabsWithAI } from '../core/ai-classifier.js';
-import { DEFAULT_TAXONOMY } from '../core/default-taxonomy.js';
+import { DEFAULT_TAXONOMY, mergeTaxonomy } from '../core/default-taxonomy.js';
 import { exportToHtml, exportToJson, exportToMarkdown } from '../core/exporters.js';
 import { buildTabIndex, filterIndex } from '../core/index-builder.js';
 import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
@@ -49,17 +57,22 @@ import { escapeHtml, normalizeText } from '../core/url-utils.js';
 const state = {
   view: 'topics', // 'topics' | 'memory' | 'readlater' | 'duplicates' | 'snapshots'
   rawWindows: [],
+  chromeTabGroups: [],
   liveIndex: null,
   memoryReport: null,
   systemMemory: null,
   activeSnapshot: null,
   customRules: [],
+  customTopics: [],
+  manualTabAssignments: {},
   snapshots: [],
   readLaterItems: [],
   readLaterFilter: 'pending', // 'pending' | 'read' | 'all'
   memorySortBy: 'impact', // 'impact' | 'memory' | 'idle'
   memoryHideDiscarded: false,
   bookmarkScopeCategoryIds: null, // null = todo el índice activo, o [catId]
+  tabGroupsScopeCategoryIds: null, // null = todos los temas, o [catId]
+  movingTab: null,
   aiConfig: null,
   aiOverrides: null,
   aiMeta: null,
@@ -162,12 +175,50 @@ const dom = {
   bmSyncReadingList: document.getElementById('bm-sync-reading-list'),
   btnSubmitBookmarks: document.getElementById('btn-submit-bookmarks'),
 
+  // Modal Tab Groups
+  modalTabGroups: document.getElementById('modal-tabgroups'),
+  btnCloseTabGroupsModal: document.getElementById('btn-close-tabgroups-modal'),
+  btnCancelTabGroups: document.getElementById('btn-cancel-tabgroups'),
+  formCreateTabGroups: document.getElementById('form-create-tabgroups'),
+  tabGroupsScopeSummary: document.getElementById('tabgroups-scope-summary'),
+  tgScopeModeRadios: Array.from(document.querySelectorAll('input[name="tg-scope-mode"]')),
+  tgPreserveExisting: document.getElementById('tg-preserve-existing'),
+  tgCollapseGroups: document.getElementById('tg-collapse-groups'),
+  btnSubmitTabGroups: document.getElementById('btn-submit-tabgroups'),
+
+  // Modal Mover pestaña
+  modalMoveTab: document.getElementById('modal-move-tab'),
+  btnCloseMoveTab: document.getElementById('btn-close-move-tab'),
+  btnCancelMoveTab: document.getElementById('btn-cancel-move-tab'),
+  formMoveTab: document.getElementById('form-move-tab'),
+  moveTabPreview: document.getElementById('move-tab-preview'),
+  moveTabCategory: document.getElementById('move-tab-category'),
+  moveTabApplyDomain: document.getElementById('move-tab-apply-domain'),
+  moveTabDomainLabel: document.getElementById('move-tab-domain-label'),
+  btnResetMoveTab: document.getElementById('btn-reset-move-tab'),
+
   // Modal settings
   modalSettings: document.getElementById('modal-settings'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
   modalTabs: Array.from(document.querySelectorAll('.modal-tab')),
+  modalTabTopics: document.getElementById('modal-tab-topics'),
   modalTabRules: document.getElementById('modal-tab-rules'),
   modalTabAi: document.getElementById('modal-tab-ai'),
+
+  prefRespectChromeGroups: document.getElementById('pref-respect-chrome-groups'),
+  formEditTopic: document.getElementById('form-edit-topic'),
+  topicEditId: document.getElementById('topic-edit-id'),
+  topicChromeGroupIds: document.getElementById('topic-chrome-group-ids'),
+  topicFormBanner: document.getElementById('topic-form-banner'),
+  topicName: document.getElementById('topic-name'),
+  topicIcon: document.getElementById('topic-icon'),
+  topicColor: document.getElementById('topic-color'),
+  topicMatchersWrap: document.getElementById('topic-matchers-wrap'),
+  topicDomains: document.getElementById('topic-domains'),
+  topicKeywords: document.getElementById('topic-keywords'),
+  btnCancelTopicEdit: document.getElementById('btn-cancel-topic-edit'),
+  btnSaveTopic: document.getElementById('btn-save-topic'),
+  topicsEditorList: document.getElementById('topics-editor-list'),
   formAddRule: document.getElementById('form-add-rule'),
   ruleMatchType: document.getElementById('rule-match-type'),
   rulePattern: document.getElementById('rule-pattern'),
@@ -248,11 +299,29 @@ function formatEstimatedTotal(mb) {
   return `~${mb} MB`;
 }
 
+function getEffectiveTaxonomy() {
+  return mergeTaxonomy(DEFAULT_TAXONOMY, state.customTopics);
+}
+
+function refreshTaxonomySuggestions() {
+  const names = new Set(getEffectiveTaxonomy().map((c) => c.name));
+  for (const g of state.chromeTabGroups || []) {
+    if (g.title && g.title.trim()) names.add(g.title.trim());
+  }
+  dom.taxonomySuggestions.innerHTML = Array.from(names)
+    .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+    .join('');
+}
+
 // --- Construcción y escaneo ---
 
 function rebuildLiveIndex() {
   state.liveIndex = buildTabIndex(state.rawWindows, {
     customRules: state.customRules,
+    customTopics: state.customTopics,
+    chromeTabGroups: state.chromeTabGroups,
+    respectChromeTabGroups: state.preferences.respectChromeTabGroups !== false,
+    manualTabAssignments: state.manualTabAssignments,
     aiOverrides: state.aiOverrides,
     dedupMode: state.preferences.dedupMode,
     ignoreHash: state.preferences.ignoreHash,
@@ -267,9 +336,15 @@ function rebuildLiveIndex() {
 async function scanAndRefresh(showFeedback = false) {
   dom.btnRescan.disabled = true;
   try {
-    const [windows, sysMem] = await Promise.all([scanAllWindows(), getSystemMemoryInfo()]);
+    const [windows, chromeGroups, sysMem] = await Promise.all([
+      scanAllWindows(),
+      getChromeTabGroups(),
+      getSystemMemoryInfo(),
+    ]);
     state.rawWindows = windows;
+    state.chromeTabGroups = chromeGroups;
     state.systemMemory = sysMem;
+    refreshTaxonomySuggestions();
     rebuildLiveIndex();
     renderAll();
     if (showFeedback) {
@@ -490,6 +565,7 @@ function renderTopicsView(filtered) {
                   : ''
               }
                <button class="icon-mini-btn" data-readlater-tab="${tab.id}" type="button" title="Enviar a Leer más tarde y cerrar">📥</button>
+               <button class="icon-mini-btn" data-move-tab="${tab.id}" type="button" title="Mover pestaña a otro tema">↪️</button>
                <button class="icon-mini-btn" data-quick-rule-domain="${escapeHtml(tab.cleanHostname)}" data-quick-rule-cat="${escapeHtml(cat.name)}" type="button" title="Crear regla para este dominio">🏷️</button>
                <button class="icon-mini-btn danger" data-close-tab="${tab.id}" type="button" title="Cerrar pestaña en Chrome">✕</button>`;
 
@@ -505,9 +581,21 @@ function renderTopicsView(filtered) {
         })
         .join('');
 
+      const chromeGroupBadge = cat.isChromeGroup
+        ? '<span class="chip chip-group" title="Grupo manual existente en Chrome (no se reclasifica automáticamente)">Grupo Chrome</span>'
+        : '';
+
       const headerActions = isSnapshotMode
         ? `<button class="btn btn-secondary btn-sm" data-restore-category="${escapeHtml(cat.id)}" type="button">Abrir tema</button>`
-        : `<button class="btn btn-secondary btn-sm" data-bookmark-category="${escapeHtml(cat.id)}" type="button" title="Guardar este tema en Favoritos">⭐</button>
+        : `<button class="btn btn-secondary btn-sm" data-edit-category="${escapeHtml(cat.id)}" type="button" title="${
+            cat.isChromeGroup ? 'Renombrar o cambiar color de este grupo en Chrome' : 'Editar tema (nombre, icono, color, dominios)'
+          }">✏️</button>
+           ${
+             cat.isChromeGroup
+               ? ''
+               : `<button class="btn btn-secondary btn-sm" data-group-category="${escapeHtml(cat.id)}" type="button" title="Crear Chrome Tab Group para este tema">🗂️</button>`
+           }
+           <button class="btn btn-secondary btn-sm" data-bookmark-category="${escapeHtml(cat.id)}" type="button" title="Guardar este tema en Favoritos">⭐</button>
            <button class="btn btn-secondary btn-sm" data-readlater-category="${escapeHtml(cat.id)}" type="button" title="Enviar este tema a Leer más tarde y cerrar">📥</button>`;
 
       return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}">
@@ -515,6 +603,7 @@ function renderTopicsView(filtered) {
           <div class="cat-title-wrap">
             <span class="cat-chevron">▾</span>
             <h2><span>${escapeHtml(cat.icon)}</span> ${escapeHtml(cat.name)}</h2>
+            ${chromeGroupBadge}
           </div>
           <div class="cat-header-right">
             <span class="cat-meta-text">${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}</span>
@@ -892,6 +981,39 @@ function switchView(viewName) {
   dom.viewSnapshots.classList.toggle('hidden', viewName !== 'snapshots');
 }
 
+function renderTopicsEditorList() {
+  const effective = getEffectiveTaxonomy();
+  dom.prefRespectChromeGroups.checked = state.preferences.respectChromeTabGroups !== false;
+
+  dom.topicsEditorList.innerHTML = effective
+    .map((topic) => {
+      const badge = topic.isCustom
+        ? '<span class="chip chip-group">Personalizado</span>'
+        : topic.isEditedDefault
+        ? '<span class="chip">Editado</span>'
+        : '';
+      const resetOrDelete = topic.isCustom
+        ? `<button class="btn btn-secondary btn-sm" data-topic-delete="${escapeHtml(topic.id)}" type="button">Eliminar</button>`
+        : topic.isEditedDefault
+        ? `<button class="btn btn-secondary btn-sm" data-topic-delete="${escapeHtml(topic.id)}" type="button">Restaurar</button>`
+        : '';
+
+      return `<li class="rule-item">
+        <div>
+          <span class="topic-dot-inline" style="background:${escapeHtml(topic.accentHex)}"></span>
+          <strong>${escapeHtml(topic.icon)} ${escapeHtml(topic.name)}</strong>
+          ${badge}
+          <span class="cat-meta-text"> · ${(topic.domains || []).length} dominios</span>
+        </div>
+        <div class="tab-row-actions">
+          <button class="btn btn-secondary btn-sm" data-topic-edit="${escapeHtml(topic.id)}" type="button">Editar</button>
+          ${resetOrDelete}
+        </div>
+      </li>`;
+    })
+    .join('');
+}
+
 function renderAll() {
   const activeIndex = getActiveIndex();
   if (!activeIndex) return;
@@ -907,6 +1029,7 @@ function renderAll() {
   renderReadLaterView();
   renderDuplicatesView();
   renderSnapshotsView();
+  renderTopicsEditorList();
   renderRulesList();
 }
 
@@ -989,13 +1112,135 @@ function closeBookmarksModal() {
   dom.modalBookmarks.classList.add('hidden');
 }
 
+// --- Modal de Tab Groups y Mover pestaña ---
+
+function openTabGroupsModal(options = {}) {
+  const { categoryIds = null } = options;
+  state.tabGroupsScopeCategoryIds = categoryIds;
+
+  const index = state.liveIndex;
+  if (!index) return;
+
+  const cats = categoryIds
+    ? index.categories.filter((c) => categoryIds.includes(c.id))
+    : index.categories.filter((c) => !c.isChromeGroup);
+  const tabCount = cats.reduce((acc, c) => acc + c.tabs.length, 0);
+
+  if (categoryIds && cats.length === 1) {
+    dom.tabGroupsScopeSummary.innerHTML = `Crear Chrome Tab Group solo para: <strong>${escapeHtml(
+      cats[0].icon
+    )} ${escapeHtml(cats[0].name)}</strong> (${tabCount} ${tabCount === 1 ? 'pestaña' : 'pestañas'}).`;
+  } else {
+    const manualCount = index.summary.chromeGroupsCount || 0;
+    const manualNote =
+      manualCount > 0 ? ` · <strong>${manualCount}</strong> grupos manuales detectados en Chrome` : '';
+    dom.tabGroupsScopeSummary.innerHTML = `Agrupar <strong>${tabCount}</strong> pestañas en <strong>${cats.length}</strong> temas${manualNote}.`;
+  }
+
+  const savedMode = state.preferences.groupConsolidateWindows ? 'consolidate' : 'per-window';
+  dom.tgScopeModeRadios.forEach((r) => {
+    r.checked = r.value === savedMode;
+  });
+  dom.tgPreserveExisting.checked = state.preferences.groupPreserveExisting !== false;
+  dom.tgCollapseGroups.checked = false;
+  dom.modalTabGroups.classList.remove('hidden');
+}
+
+function closeTabGroupsModal() {
+  dom.modalTabGroups.classList.add('hidden');
+}
+
+function openMoveTabModal(tab) {
+  state.movingTab = tab;
+  const chromeGroupWarn = tab.category?.fromChromeGroup
+    ? `<div style="margin-top:6px;color:var(--warn-text)">ℹ️ Esta pestaña está en el grupo manual de Chrome <strong>${escapeHtml(
+        tab.category.categoryName
+      )}</strong>. Mientras "Respetar grupos manuales" esté activo, Chrome mantiene prioridad sobre ese grupo.</div>`
+    : '';
+  dom.moveTabPreview.innerHTML = `
+    <strong>${escapeHtml(tab.title)}</strong>
+    <div class="tab-url">${escapeHtml(tab.cleanHostname)} · Tema actual: ${escapeHtml(
+    tab.category?.categoryName || ''
+  )}</div>
+    ${chromeGroupWarn}
+  `;
+  dom.moveTabCategory.value = tab.category?.categoryName || '';
+  dom.moveTabApplyDomain.checked = false;
+  dom.moveTabDomainLabel.textContent = `Aplicar también a todas las pestañas de "${tab.cleanHostname}"`;
+  dom.btnResetMoveTab.classList.toggle('hidden', !tab.category?.isManualAssignment);
+  dom.modalMoveTab.classList.remove('hidden');
+  dom.moveTabCategory.select();
+}
+
+function closeMoveTabModal() {
+  dom.modalMoveTab.classList.add('hidden');
+  state.movingTab = null;
+}
+
+function resetTopicForm() {
+  dom.topicEditId.value = '';
+  dom.topicChromeGroupIds.value = '';
+  dom.topicName.value = '';
+  dom.topicIcon.value = '🏷️';
+  dom.topicColor.value = 'blue';
+  dom.topicDomains.value = '';
+  dom.topicKeywords.value = '';
+  dom.topicMatchersWrap.classList.remove('hidden');
+  dom.btnCancelTopicEdit.classList.add('hidden');
+  dom.btnSaveTopic.textContent = 'Guardar tema';
+  dom.topicFormBanner.innerHTML =
+    'Crea un tema nuevo o haz clic en <strong>Editar</strong> en cualquier tema de abajo para cambiar su nombre, icono, color o dominios.';
+}
+
+function loadTopicIntoForm(topicId, chromeCategory = null) {
+  if (chromeCategory && chromeCategory.isChromeGroup) {
+    dom.topicEditId.value = '';
+    dom.topicChromeGroupIds.value = JSON.stringify(chromeCategory.chromeGroupIds || []);
+    dom.topicName.value = chromeCategory.name;
+    dom.topicIcon.value = '🗂️';
+    dom.topicColor.value = chromeCategory.tabGroupColor || 'blue';
+    dom.topicMatchersWrap.classList.add('hidden');
+    dom.btnCancelTopicEdit.classList.remove('hidden');
+    dom.btnSaveTopic.textContent = 'Actualizar grupo en Chrome';
+    dom.topicFormBanner.innerHTML = `Editando el <strong>Chrome Tab Group manual "${escapeHtml(
+      chromeCategory.name
+    )}"</strong>: el cambio de nombre y color se aplicará directamente en Chrome.`;
+    dom.topicName.focus();
+    return;
+  }
+
+  const effective = getEffectiveTaxonomy().find((t) => t.id === topicId);
+  if (!effective) return;
+  const savedOverride = state.customTopics.find((t) => t.id === topicId);
+
+  dom.topicEditId.value = effective.id;
+  dom.topicChromeGroupIds.value = '';
+  dom.topicName.value = effective.name;
+  dom.topicIcon.value = effective.icon || '🏷️';
+  dom.topicColor.value = effective.tabGroupColor || 'blue';
+  dom.topicDomains.value = (savedOverride?.domains || []).join(', ');
+  dom.topicKeywords.value = (savedOverride?.titleKeywords || []).join(', ');
+  dom.topicMatchersWrap.classList.remove('hidden');
+  dom.btnCancelTopicEdit.classList.remove('hidden');
+  dom.btnSaveTopic.textContent = 'Actualizar tema';
+  dom.topicFormBanner.innerHTML = `Editando tema: <strong>${escapeHtml(effective.icon)} ${escapeHtml(
+    effective.name
+  )}</strong>`;
+  dom.topicName.focus();
+}
+
 // --- Modales Settings y Snapshot ---
 
-function openSettingsModal(tab = 'rules', prefill = null) {
+function openSettingsModal(tab = 'topics', prefill = null) {
   dom.modalSettings.classList.remove('hidden');
   selectSettingsTab(tab);
 
-  if (prefill) {
+  if (tab === 'topics' && !prefill?.topicId && !prefill?.chromeCategory) {
+    resetTopicForm();
+  }
+  if (prefill?.topicId || prefill?.chromeCategory) {
+    loadTopicIntoForm(prefill.topicId, prefill.chromeCategory);
+  } else if (prefill) {
     dom.ruleMatchType.value = prefill.matchType || 'domain';
     dom.rulePattern.value = prefill.pattern || '';
     dom.ruleCategory.value = prefill.categoryName || '';
@@ -1015,6 +1260,7 @@ function closeSettingsModal() {
 
 function selectSettingsTab(tabName) {
   dom.modalTabs.forEach((b) => b.classList.toggle('active', b.dataset.modalTab === tabName));
+  dom.modalTabTopics.classList.toggle('hidden', tabName !== 'topics');
   dom.modalTabRules.classList.toggle('hidden', tabName !== 'rules');
   dom.modalTabAi.classList.toggle('hidden', tabName !== 'ai');
 }
@@ -1164,17 +1410,54 @@ function bindEvents() {
   document.addEventListener('click', closeAllDropdowns);
 
   // Tab Groups
-  dom.actionGroupTabs.addEventListener('click', async () => {
+  dom.actionGroupTabs.addEventListener('click', () => {
     closeAllDropdowns();
+    openTabGroupsModal();
+  });
+
+  dom.btnCloseTabGroupsModal.addEventListener('click', closeTabGroupsModal);
+  dom.btnCancelTabGroups.addEventListener('click', closeTabGroupsModal);
+  dom.modalTabGroups.addEventListener('click', (e) => {
+    if (e.target === dom.modalTabGroups) closeTabGroupsModal();
+  });
+
+  dom.formCreateTabGroups.addEventListener('submit', async (e) => {
+    e.preventDefault();
     if (!state.liveIndex) return;
+
+    const mode = dom.tgScopeModeRadios.find((r) => r.checked)?.value || 'per-window';
+    const consolidateAcrossWindows = mode === 'consolidate';
+    const preserveExistingGroups = dom.tgPreserveExisting.checked;
+    const collapseGroups = dom.tgCollapseGroups.checked;
+
+    dom.btnSubmitTabGroups.disabled = true;
     try {
-      const res = await groupTabsByCategory(state.liveIndex);
-      const pinnedNote = res.skippedPinned > 0 ? ` (${res.skippedPinned} fijadas omitidas)` : '';
+      state.preferences = await savePreferences({
+        groupConsolidateWindows: consolidateAcrossWindows,
+        groupPreserveExisting: preserveExistingGroups,
+      });
+
+      const res = await groupTabsByCategory(state.liveIndex, {
+        preserveExistingGroups,
+        consolidateAcrossWindows,
+        categoryIds: state.tabGroupsScopeCategoryIds,
+        collapseGroups,
+      });
+
+      closeTabGroupsModal();
+      await scanAndRefresh(false);
+
+      const extras = [];
+      if (res.skippedAlreadyGrouped > 0) extras.push(`${res.skippedAlreadyGrouped} en grupos manuales conservadas`);
+      if (res.skippedPinned > 0) extras.push(`${res.skippedPinned} fijadas omitidas`);
+      const extraText = extras.length > 0 ? ` (${extras.join(' · ')})` : '';
       showToast(
-        `${res.groupsCreated} Tab Groups creados en ${res.windowsAffected} ventanas${pinnedNote}.`
+        `🗂️ ${res.groupsCreated} Tab Groups creados (${res.groupedTabs} pestañas en ${res.windowsAffected} ventanas)${extraText}.`
       );
     } catch (err) {
       showToast(`No se pudieron crear los Tab Groups: ${err.message}`, true);
+    } finally {
+      dom.btnSubmitTabGroups.disabled = false;
     }
   });
 
@@ -1182,10 +1465,51 @@ function bindEvents() {
     closeAllDropdowns();
     try {
       const count = await ungroupAllTabs();
+      await scanAndRefresh(false);
       showToast(count > 0 ? `${count} pestañas desagrupadas.` : 'No había pestañas agrupadas.');
     } catch (err) {
       showToast(`Error al desagrupar: ${err.message}`, true);
     }
+  });
+
+  // Modal Mover pestaña
+  dom.btnCloseMoveTab.addEventListener('click', closeMoveTabModal);
+  dom.btnCancelMoveTab.addEventListener('click', closeMoveTabModal);
+  dom.modalMoveTab.addEventListener('click', (e) => {
+    if (e.target === dom.modalMoveTab) closeMoveTabModal();
+  });
+
+  dom.formMoveTab.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const tab = state.movingTab;
+    const targetCategory = dom.moveTabCategory.value.trim();
+    if (!tab || !targetCategory) return;
+
+    if (dom.moveTabApplyDomain.checked && tab.cleanHostname) {
+      await addCustomRule({
+        matchType: 'domain',
+        pattern: tab.cleanHostname,
+        categoryName: targetCategory,
+      });
+      state.customRules = await getCustomRules();
+      showToast(`Dominio "${tab.cleanHostname}" asignado a "${targetCategory}".`);
+    } else {
+      state.manualTabAssignments = await setManualTabAssignment(tab.dedupKey, targetCategory);
+      showToast(`Pestaña movida a "${targetCategory}".`);
+    }
+
+    closeMoveTabModal();
+    rebuildLiveIndex();
+    renderAll();
+  });
+
+  dom.btnResetMoveTab.addEventListener('click', async () => {
+    if (!state.movingTab) return;
+    state.manualTabAssignments = await removeManualTabAssignment(state.movingTab.dedupKey);
+    closeMoveTabModal();
+    rebuildLiveIndex();
+    renderAll();
+    showToast('Se restauró la clasificación automática para esta pestaña.');
   });
 
   // Exportar
@@ -1332,6 +1656,33 @@ function bindEvents() {
 
   // --- Interacciones en Vista Índice por tema ---
   dom.topicsContainer.addEventListener('click', async (e) => {
+    const editCatBtn = e.target.closest('[data-edit-category]');
+    if (editCatBtn) {
+      e.stopPropagation();
+      const catId = editCatBtn.dataset.editCategory;
+      const cat = state.liveIndex?.categories.find((c) => c.id === catId);
+      if (cat?.isChromeGroup) {
+        openSettingsModal('topics', { chromeCategory: cat });
+      } else {
+        openSettingsModal('topics', { topicId: catId });
+      }
+      return;
+    }
+
+    const groupCatBtn = e.target.closest('[data-group-category]');
+    if (groupCatBtn) {
+      e.stopPropagation();
+      openTabGroupsModal({ categoryIds: [groupCatBtn.dataset.groupCategory] });
+      return;
+    }
+
+    const moveTabBtn = e.target.closest('[data-move-tab]');
+    if (moveTabBtn) {
+      const tab = findLiveTabById(Number(moveTabBtn.dataset.moveTab));
+      if (tab) openMoveTabModal(tab);
+      return;
+    }
+
     const bmCatBtn = e.target.closest('[data-bookmark-category]');
     if (bmCatBtn) {
       e.stopPropagation();
@@ -1721,7 +2072,7 @@ function bindEvents() {
   });
 
   // --- Modal de configuración ---
-  dom.btnOpenSettings.addEventListener('click', () => openSettingsModal('rules'));
+  dom.btnOpenSettings.addEventListener('click', () => openSettingsModal('topics'));
   dom.btnCloseSettings.addEventListener('click', closeSettingsModal);
   dom.modalSettings.addEventListener('click', (e) => {
     if (e.target === dom.modalSettings) closeSettingsModal();
@@ -1732,6 +2083,77 @@ function bindEvents() {
 
   dom.modalTabs.forEach((btn) => {
     btn.addEventListener('click', () => selectSettingsTab(btn.dataset.modalTab));
+  });
+
+  // Editor de temas + respeto de grupos manuales de Chrome
+  dom.prefRespectChromeGroups.addEventListener('change', async () => {
+    state.preferences = await savePreferences({
+      respectChromeTabGroups: dom.prefRespectChromeGroups.checked,
+    });
+    rebuildLiveIndex();
+    renderAll();
+    showToast(
+      dom.prefRespectChromeGroups.checked
+        ? 'Tus Chrome Tab Groups manuales se respetan sin reclasificar.'
+        : 'Todas las pestañas se clasifican automáticamente (incluyendo grupos de Chrome).'
+    );
+  });
+
+  dom.btnCancelTopicEdit.addEventListener('click', resetTopicForm);
+
+  dom.formEditTopic.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = dom.topicName.value.trim();
+    if (!name) return;
+
+    const chromeIdsRaw = dom.topicChromeGroupIds.value;
+    if (chromeIdsRaw) {
+      try {
+        const groupIds = JSON.parse(chromeIdsRaw);
+        await updateChromeTabGroups(groupIds, {
+          title: name,
+          color: dom.topicColor.value,
+        });
+        resetTopicForm();
+        await scanAndRefresh(false);
+        showToast(`Grupo de Chrome actualizado a "${name}".`);
+      } catch (err) {
+        showToast(`No se pudo actualizar el grupo en Chrome: ${err.message}`, true);
+      }
+      return;
+    }
+
+    state.customTopics = await upsertCustomTopic({
+      id: dom.topicEditId.value || undefined,
+      name,
+      icon: dom.topicIcon.value.trim() || '🏷️',
+      tabGroupColor: dom.topicColor.value,
+      domains: dom.topicDomains.value,
+      titleKeywords: dom.topicKeywords.value,
+    });
+    resetTopicForm();
+    refreshTaxonomySuggestions();
+    rebuildLiveIndex();
+    renderAll();
+    showToast(`Tema "${name}" guardado.`);
+  });
+
+  dom.topicsEditorList.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-topic-edit]');
+    if (editBtn) {
+      loadTopicIntoForm(editBtn.dataset.topicEdit);
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-topic-delete]');
+    if (delBtn) {
+      state.customTopics = await deleteCustomTopic(delBtn.dataset.topicDelete);
+      resetTopicForm();
+      refreshTaxonomySuggestions();
+      rebuildLiveIndex();
+      renderAll();
+      showToast('Tema actualizado.');
+    }
   });
 
   dom.formAddRule.addEventListener('submit', async (e) => {
@@ -1826,24 +2248,26 @@ function bindEvents() {
 // --- Inicialización ---
 
 async function init() {
-  dom.taxonomySuggestions.innerHTML = DEFAULT_TAXONOMY.map(
-    (c) => `<option value="${escapeHtml(c.name)}"></option>`
-  ).join('');
-
-  const [customRules, snapshots, readLaterItems, aiConfig, preferences] = await Promise.all([
-    getCustomRules(),
-    getSnapshots(),
-    getReadLaterItems(),
-    getAIConfig(),
-    getPreferences(),
-  ]);
+  const [customRules, customTopics, manualTabAssignments, snapshots, readLaterItems, aiConfig, preferences] =
+    await Promise.all([
+      getCustomRules(),
+      getCustomTopics(),
+      getManualTabAssignments(),
+      getSnapshots(),
+      getReadLaterItems(),
+      getAIConfig(),
+      getPreferences(),
+    ]);
 
   state.customRules = customRules;
+  state.customTopics = customTopics;
+  state.manualTabAssignments = manualTabAssignments;
   state.snapshots = snapshots;
   state.readLaterItems = readLaterItems;
   state.aiConfig = aiConfig;
   state.preferences = preferences;
 
+  refreshTaxonomySuggestions();
   applyTheme(preferences.theme);
   bindEvents();
 

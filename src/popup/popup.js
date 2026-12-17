@@ -1,5 +1,15 @@
-import { getCustomRules, getPreferences } from '../chrome/storage-service.js';
-import { discardTabs, getSystemMemoryInfo, scanAllWindows } from '../chrome/tabs-service.js';
+import {
+  getCustomRules,
+  getCustomTopics,
+  getManualTabAssignments,
+  getPreferences,
+} from '../chrome/storage-service.js';
+import {
+  discardTabs,
+  getChromeTabGroups,
+  getSystemMemoryInfo,
+  scanAllWindows,
+} from '../chrome/tabs-service.js';
 import { exportToMarkdown } from '../core/exporters.js';
 import { buildTabIndex } from '../core/index-builder.js';
 import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
@@ -77,15 +87,23 @@ function renderSummary(index, memReport, sysMem) {
 
 async function refreshPopup() {
   try {
-    const [windows, customRules, prefs, sysMem] = await Promise.all([
-      scanAllWindows(),
-      getCustomRules(),
-      getPreferences(),
-      getSystemMemoryInfo(),
-    ]);
+    const [windows, chromeTabGroups, customRules, customTopics, manualTabAssignments, prefs, sysMem] =
+      await Promise.all([
+        scanAllWindows(),
+        getChromeTabGroups(),
+        getCustomRules(),
+        getCustomTopics(),
+        getManualTabAssignments(),
+        getPreferences(),
+        getSystemMemoryInfo(),
+      ]);
 
     currentIndex = buildTabIndex(windows, {
       customRules,
+      customTopics,
+      chromeTabGroups,
+      respectChromeTabGroups: prefs.respectChromeTabGroups !== false,
+      manualTabAssignments,
       dedupMode: prefs.dedupMode,
       ignoreHash: prefs.ignoreHash,
       sortCategoriesBy: prefs.sortCategoriesBy,

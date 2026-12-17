@@ -93,7 +93,7 @@
             </button>
             <div class="dropdown-menu">
               <button id="action-group-tabs" class="dropdown-item" type="button">
-                Agrupar pestañas por tema
+                🗂️ Crear Tab Groups por tema...
               </button>
               <button id="action-ungroup-tabs" class="dropdown-item" type="button">
                 Desagrupar todas las pestañas
@@ -318,6 +318,79 @@
     </div>
   </div>
 
+  <!-- Modal: Crear Chrome Tab Groups -->
+  <div id="modal-tabgroups" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-tabgroups-title">
+    <div class="modal-card modal-card-md">
+      <header class="modal-header">
+        <h2 id="modal-tabgroups-title">🗂️ Crear Chrome Tab Groups</h2>
+        <button id="btn-close-tabgroups-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-create-tabgroups" class="modal-body">
+        <div id="tabgroups-scope-summary" class="scope-box"></div>
+
+        <fieldset class="radio-group">
+          <legend>Estrategia entre ventanas</legend>
+          <label class="radio-card">
+            <input type="radio" name="tg-scope-mode" value="per-window" checked />
+            <div>
+              <strong>Respetar cada ventana actual</strong>
+              <div class="radio-desc">Agrupa las pestañas dentro de su ventana actual sin moverlas de lugar.</div>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="tg-scope-mode" value="consolidate" />
+            <div>
+              <strong>Consolidar cada tema en una sola ventana</strong>
+              <div class="radio-desc">Reúne todas las pestañas de un mismo tema en un único Tab Group (ideal para respaldar el grupo con otra extensión).</div>
+            </div>
+          </label>
+        </fieldset>
+
+        <div class="divider-box">
+          <label class="checkbox-row">
+            <input id="tg-preserve-existing" type="checkbox" checked />
+            <span><strong>Conservar intactos mis grupos manuales de Chrome</strong> (ej. PERT u otros grupos ya creados)</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="tg-collapse-groups" type="checkbox" />
+            <span>Colapsar los grupos nuevos para ahorrar espacio en la barra de pestañas</span>
+          </label>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-tabgroups" class="btn btn-secondary" type="button">Cancelar</button>
+          <button id="btn-submit-tabgroups" class="btn btn-primary" type="submit">🗂️ Crear Tab Groups</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Mover pestaña a otro tema -->
+  <div id="modal-move-tab" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-move-tab-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <h2 id="modal-move-tab-title">↪️ Mover pestaña de tema</h2>
+        <button id="btn-close-move-tab" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-move-tab" class="modal-body">
+        <div id="move-tab-preview" class="scope-box"></div>
+        <label class="full-width">
+          Tema destino (elige uno o escribe uno nuevo)
+          <input id="move-tab-category" type="text" list="taxonomy-suggestions" placeholder="Ej. PERT o Desarrollo y Código" required />
+        </label>
+        <label class="checkbox-row">
+          <input id="move-tab-apply-domain" type="checkbox" />
+          <span id="move-tab-domain-label">Aplicar también a todas las pestañas de este dominio</span>
+        </label>
+        <div class="modal-footer-actions">
+          <button id="btn-reset-move-tab" class="btn btn-secondary hidden" type="button">Quitar asignación manual</button>
+          <button id="btn-cancel-move-tab" class="btn btn-secondary" type="button">Cancelar</button>
+          <button class="btn btn-primary" type="submit">Mover pestaña</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal: Reglas personalizadas y Configuración de IA -->
   <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
     <div class="modal-card">
@@ -327,12 +400,77 @@
       </header>
 
       <div class="modal-tabs">
-        <button class="modal-tab active" data-modal-tab="rules" type="button">🏷️ Reglas personalizadas</button>
+        <button class="modal-tab active" data-modal-tab="topics" type="button">🎨 Temas</button>
+        <button class="modal-tab" data-modal-tab="rules" type="button">🏷️ Reglas</button>
         <button class="modal-tab" data-modal-tab="ai" type="button">✨ IA opcional</button>
       </div>
 
+      <!-- Tab Temas -->
+      <div class="modal-body" id="modal-tab-topics">
+        <div class="scope-box">
+          <label class="checkbox-row">
+            <input id="pref-respect-chrome-groups" type="checkbox" checked />
+            <span><strong>Respetar mis Chrome Tab Groups manuales</strong> (ej. PERT): las pestañas que ya agrupaste en Chrome mantendrán su grupo sin ser catalogadas automáticamente.</span>
+          </label>
+        </div>
+
+        <form id="form-edit-topic" class="rule-form">
+          <input id="topic-edit-id" type="hidden" />
+          <input id="topic-chrome-group-ids" type="hidden" />
+          <div id="topic-form-banner" class="helper-text">
+            Crea un tema nuevo o haz clic en <strong>Editar</strong> en cualquier tema de abajo para cambiar su nombre, icono, color o dominios.
+          </div>
+
+          <div class="form-row">
+            <label class="grow">
+              Nombre del tema
+              <input id="topic-name" type="text" placeholder="Ej. PERT / Proyecto X" required />
+            </label>
+            <label style="width: 84px">
+              Icono
+              <input id="topic-icon" type="text" value="🏷️" maxlength="4" />
+            </label>
+            <label>
+              Color TabGroup
+              <select id="topic-color">
+                <option value="blue">Azul</option>
+                <option value="purple">Violeta</option>
+                <option value="cyan">Cian</option>
+                <option value="green">Verde</option>
+                <option value="yellow">Amarillo</option>
+                <option value="orange">Naranja</option>
+                <option value="red">Rojo</option>
+                <option value="pink">Rosa</option>
+                <option value="grey">Gris</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row" id="topic-matchers-wrap">
+            <label class="grow">
+              Dominios adicionales (separados por coma)
+              <input id="topic-domains" type="text" placeholder="ej. pert.empresa.com, jira.empresa.com" />
+            </label>
+            <label class="grow">
+              Palabras clave en título (separadas por coma)
+              <input id="topic-keywords" type="text" placeholder="ej. pert, informe semanal" />
+            </label>
+          </div>
+
+          <div class="modal-footer-actions">
+            <button id="btn-cancel-topic-edit" class="btn btn-secondary hidden" type="button">Cancelar edición</button>
+            <button id="btn-save-topic" class="btn btn-primary" type="submit">Guardar tema</button>
+          </div>
+        </form>
+
+        <div class="rules-list-wrap">
+          <h3>Temas disponibles</h3>
+          <ul id="topics-editor-list" class="rules-list"></ul>
+        </div>
+      </div>
+
       <!-- Tab Reglas -->
-      <div class="modal-body" id="modal-tab-rules">
+      <div class="modal-body hidden" id="modal-tab-rules">
         <p class="helper-text">
           Las reglas personalizadas tienen máxima prioridad sobre la clasificación automática. Puedes asignar a un tema existente o escribir uno nuevo.
         </p>
