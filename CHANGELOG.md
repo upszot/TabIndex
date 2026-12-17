@@ -3,6 +3,20 @@
 Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.0.5] - 2026-12-17
+
+### Agregado
+- **Hibernar un grupo completo sin cerrar pestañas (`💤`)**:
+  - Botón `💤` directamente en la cabecera de cada grupo o tema en *Índice por tema* para hibernar todas sus pestañas en segundo plano (`chrome.tabs.discard`) liberando RAM al instante sin cerrarlas.
+  - Badge visual `💤 Hibernado` cuando las pestañas en segundo plano del grupo ya están hibernadas.
+- **Archivar, cerrar y restaurar grupos (`📦 Grupos guardados`)**:
+  - Botón `📦` en la cabecera de cada grupo/tema + modal de archivado que guarda el grupo con su nombre, color y todas sus URLs en `chrome.storage.local` y cierra sus pestañas en Chrome (respetando fijadas) para liberar 100% de RAM.
+  - Nueva vista **`📦 Grupos guardados`** para inspeccionar tus grupos archivados, abrir enlaces sueltos o **restaurar el grupo completo en 1 clic** como un **Chrome Tab Group** con su nombre y color originales (en la ventana actual o en una ventana nueva).
+  - Respaldo portable: botones **Exportar respaldo JSON** e **Importar JSON** para migrar o respaldar tus grupos guardados.
+- Módulo puro `src/core/saved-groups.js` y pruebas unitarias en `tests/saved-groups.test.js` (39 pruebas en total).
+
+---
+
 ## [1.0.4] - 2026-12-17
 
 ### Agregado
