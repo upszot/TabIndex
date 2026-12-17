@@ -9,6 +9,7 @@ const STORAGE_KEYS = {
   CUSTOM_RULES: 'tabindex_custom_rules',
   CUSTOM_TOPICS: 'tabindex_custom_topics',
   MANUAL_ASSIGNMENTS: 'tabindex_manual_assignments',
+  WINDOW_LAYOUTS: 'tabindex_window_layouts',
   SNAPSHOTS: 'tabindex_snapshots',
   AI_CONFIG: 'tabindex_ai_config',
   PREFERENCES: 'tabindex_preferences',
@@ -333,5 +334,55 @@ export async function removeManualTabAssignment(dedupKey) {
   const updated = { ...current };
   delete updated[dedupKey];
   await chrome.storage.local.set({ [STORAGE_KEYS.MANUAL_ASSIGNMENTS]: updated });
+  return updated;
+}
+
+export async function removeManualTabAssignments(dedupKeys = []) {
+  const current = await getManualTabAssignments();
+  let changed = false;
+  const updated = { ...current };
+  for (const key of dedupKeys) {
+    if (key in updated) {
+      delete updated[key];
+      changed = true;
+    }
+  }
+  if (!changed) return current;
+  await chrome.storage.local.set({ [STORAGE_KEYS.MANUAL_ASSIGNMENTS]: updated });
+  return updated;
+}
+
+// --- Plantillas guardadas de distribución de ventanas ---
+
+export async function getWindowLayouts() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.WINDOW_LAYOUTS);
+  return Array.isArray(data[STORAGE_KEYS.WINDOW_LAYOUTS]) ? data[STORAGE_KEYS.WINDOW_LAYOUTS] : [];
+}
+
+export async function saveWindowLayout(layoutInput) {
+  const layouts = await getWindowLayouts();
+  const name = String(layoutInput.name || '').trim() || `Plantilla ${layouts.length + 1}`;
+  const entry = {
+    id: generateId('layout'),
+    name,
+    mode: layoutInput.mode || 'custom-count',
+    windowCount: Number(layoutInput.windowCount || 2),
+    windowNames: Array.isArray(layoutInput.windowNames) ? layoutInput.windowNames : [],
+    assignments: layoutInput.assignments && typeof layoutInput.assignments === 'object' ? layoutInput.assignments : {},
+    selectedCategoryIds: Array.isArray(layoutInput.selectedCategoryIds)
+      ? layoutInput.selectedCategoryIds
+      : [],
+    createdAt: new Date().toISOString(),
+  };
+
+  const updated = [entry, ...layouts.filter((l) => l.name.toLowerCase() !== name.toLowerCase())].slice(0, 20);
+  await chrome.storage.local.set({ [STORAGE_KEYS.WINDOW_LAYOUTS]: updated });
+  return { layout: entry, layouts: updated };
+}
+
+export async function deleteWindowLayout(layoutId) {
+  const layouts = await getWindowLayouts();
+  const updated = layouts.filter((l) => l.id !== layoutId);
+  await chrome.storage.local.set({ [STORAGE_KEYS.WINDOW_LAYOUTS]: updated });
   return updated;
 }

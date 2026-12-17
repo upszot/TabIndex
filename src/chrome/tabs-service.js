@@ -414,3 +414,124 @@ export async function closeTabsSafely(tabIds, options = {}) {
 
   return { closedCount: toClose.length, skippedCount };
 }
+
+/**
+ * Ejecuta un plan de reorganización de ventanas en Chrome:
+ * crea las ventanas planificadas adoptando las pestañas existentes (sin dejar pestañas vacías),
+ * mueve las pestañas en orden por tema y opcionalmente crea Chrome Tab Groups con nombre y color.
+ *
+ * @param {object} plan Resultado de buildWindowPlan()
+ * @param {{ createTabGroups?: boolean, collapseGroups?: boolean, skipPinned?: boolean }} [options]
+ */
+export async function applyWindowPlan(plan, options = {}) {
+  const {
+    createTabGroups = true,
+    collapseGroups = false,
+    skipPinned = true,
+  } = options;
+
+  const extensionId = chrome.runtime.id;
+  const liveTabs = await chrome.tabs.query({});
+  const liveById = new Map();
+  for (const t of liveTabs) {
+    const url = t.url || t.pendingUrl || '';
+    if (!isOwnExtensionUrl(url, extensionId)) {
+      liveById.set(t.id, t);
+    }
+  }
+
+  let windowsCreated = 0;
+  let tabsMoved = 0;
+  let groupsCreated = 0;
+  let skippedPinned = 0;
+  let skippedIncognito = 0;
+  const movedDedupKeys = [];
+
+  for (const plannedWin of plan?.windows || []) {
+    const catBatches = [];
+    const allWindowTabIds = [];
+
+    for (const cat of plannedWin.categories || []) {
+      const catTabIds = [];
+      for (const tab of cat.tabs || []) {
+        const live = liveById.get(tab.id);
+        if (!live) continue;
+        if (live.incognito) {
+          skippedIncognito += 1;
+          continue;
+        }
+        if (skipPinned && live.pinned) {
+          skippedPinned += 1;
+          continue;
+        }
+        catTabIds.push(live.id);
+        allWindowTabIds.push(live.id);
+        if (tab.dedupKey) movedDedupKeys.push(tab.dedupKey);
+      }
+
+      if (catTabIds.length > 0) {
+        catBatches.push({
+          name: cat.name,
+          color: VALID_TAB_GROUP_COLORS.includes(cat.tabGroupColor) ? cat.tabGroupColor : 'grey',
+          tabIds: catTabIds,
+        });
+      }
+    }
+
+    if (allWindowTabIds.length === 0) continue;
+
+    // Adoptar la primera pestaña directamente en la ventana nueva (evita pestaña en blanco)
+    const firstTabId = allWindowTabIds[0];
+    const restTabIds = allWindowTabIds.slice(1);
+    const createdWin = await chrome.windows.create({
+      tabId: firstTabId,
+      focused: false,
+    });
+    windowsCreated += 1;
+    tabsMoved += 1;
+
+    if (restTabIds.length > 0) {
+      await chrome.tabs.move(restTabIds, {
+        windowId: createdWin.id,
+        index: -1,
+      });
+      tabsMoved += restTabIds.length;
+    }
+
+    if (createTabGroups) {
+      for (const batch of catBatches) {
+        const groupableIds = batch.tabIds.filter((id) => !liveById.get(id)?.pinned);
+        if (groupableIds.length === 0) continue;
+        try {
+          const groupId = await chrome.tabs.group({
+            tabIds: groupableIds,
+            createProperties: { windowId: createdWin.id },
+          });
+          await chrome.tabGroups.update(groupId, {
+            title: batch.name,
+            color: batch.color,
+            collapsed: Boolean(collapseGroups),
+          });
+          groupsCreated += 1;
+        } catch {
+          // Continuar con el resto de grupos si alguna pestaña cambió durante la operación
+        }
+      }
+    } else {
+      try {
+        await chrome.tabs.ungroup(allWindowTabIds);
+      } catch {
+        // Ignorar si ya estaban desagrupadas
+      }
+    }
+  }
+
+  return {
+    windowsCreated,
+    tabsMoved,
+    groupsCreated,
+    skippedPinned,
+    skippedIncognito,
+    movedDedupKeys,
+  };
+}

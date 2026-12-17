@@ -144,15 +144,41 @@ test('mergeTaxonomy permite editar temas por defecto y agregar temas personaliza
   assert.equal(pert.tabGroupColor, 'orange');
 });
 
-test('categorizeTab respeta manualTabAssignments sobre reglas automáticas', () => {
-  const res = categorizeTab(
-    { url: 'https://github.com/org/special-doc', title: 'Special' },
+test('categorizeTab respeta manualTabAssignments sobre reglas automáticas y grupos Chrome (Drag & Drop local)', () => {
+  const chromeTabGroups = [{ id: 42, title: 'PERT', color: 'orange', windowId: 1 }];
+
+  // Sacar manualmente una pestaña de PERT hacia Desarrollo (solo en TabIndex hasta aplicar)
+  const movedOut = categorizeTab(
+    { id: 10, groupId: 42, url: 'https://github.com/org/special-doc', title: 'Special' },
     {
+      chromeTabGroups,
+      respectChromeTabGroups: true,
       manualTabAssignments: {
-        'https://github.com/org/special-doc': { categoryName: 'PERT' },
+        'https://github.com/org/special-doc': { categoryId: 'desarrollo', categoryName: 'Desarrollo y Código' },
       },
     }
   );
-  assert.equal(res.categoryName, 'PERT');
-  assert.equal(res.isManualAssignment, true);
+  assert.equal(movedOut.categoryId, 'desarrollo');
+  assert.equal(movedOut.isManualAssignment, true);
+
+  // Arrastrar una pestaña suelta DENTRO de la tarjeta PERT [Grupo Chrome]
+  const movedIn = categorizeTab(
+    { id: 11, groupId: -1, url: 'https://example.org/pert-doc', title: 'Pert Doc' },
+    {
+      chromeTabGroups,
+      respectChromeTabGroups: true,
+      manualTabAssignments: {
+        'https://example.org/pert-doc': {
+          categoryId: 'chrome-group:pert',
+          categoryName: 'PERT',
+          icon: '🗂️',
+          color: 'orange',
+        },
+      },
+    }
+  );
+  assert.equal(movedIn.categoryId, 'chrome-group:pert');
+  assert.equal(movedIn.categoryName, 'PERT');
+  assert.equal(movedIn.fromChromeGroup, true);
+  assert.equal(movedIn.isManualAssignment, true);
 });
