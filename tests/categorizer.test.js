@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { categorizeTab } from '../src/core/categorizer.js';
+import { DEFAULT_TAXONOMY, mergeTaxonomy } from '../src/core/default-taxonomy.js';
 
 test('categorizeTab clasifica dominios conocidos con precisión', () => {
   assert.equal(
@@ -83,4 +84,75 @@ test('categorizeTab prioriza reglas personalizadas (incluyendo nuevos temas y re
     { customRules: rules }
   );
   assert.equal(byTitle.categoryId, 'finanzas');
+});
+
+test('categorizeTab respeta Chrome Tab Groups manuales (ej. PERT) por encima de la clasificación automática', () => {
+  const chromeTabGroups = [{ id: 42, title: 'PERT', color: 'orange', windowId: 1 }];
+  const tab = {
+    id: 10,
+    groupId: 42,
+    url: 'https://github.com/miempresa/pert-repo',
+    title: 'PERT Repo',
+  };
+
+  // Por defecto (respectChromeTabGroups = true) conserva el grupo PERT
+  const kept = categorizeTab(tab, { chromeTabGroups });
+  assert.equal(kept.categoryName, 'PERT');
+  assert.equal(kept.tabGroupColor, 'orange');
+  assert.equal(kept.fromChromeGroup, true);
+  assert.equal(kept.chromeGroupId, 42);
+
+  // Si se desactiva respectChromeTabGroups, clasifica automáticamente como Desarrollo
+  const auto = categorizeTab(tab, { chromeTabGroups, respectChromeTabGroups: false });
+  assert.equal(auto.categoryId, 'desarrollo');
+  assert.equal(Boolean(auto.fromChromeGroup), false);
+});
+
+test('mergeTaxonomy permite editar temas por defecto y agregar temas personalizados nuevos', () => {
+  const merged = mergeTaxonomy(DEFAULT_TAXONOMY, [
+    {
+      id: 'desarrollo',
+      name: 'Dev & Infra',
+      icon: '🛠️',
+      tabGroupColor: 'cyan',
+      domains: ['intranet.dev.local'],
+    },
+    {
+      id: 'pert',
+      name: 'PERT',
+      icon: '📌',
+      tabGroupColor: 'orange',
+      domains: ['pert.miempresa.com'],
+      titleKeywords: ['pert'],
+    },
+  ]);
+
+  const dev = merged.find((c) => c.id === 'desarrollo');
+  assert.equal(dev.name, 'Dev & Infra');
+  assert.equal(dev.icon, '🛠️');
+  assert.equal(dev.tabGroupColor, 'cyan');
+  assert.equal(dev.isEditedDefault, true);
+  assert.ok(dev.domains.includes('intranet.dev.local'));
+  assert.ok(dev.domains.includes('github.com'));
+
+  const pert = categorizeTab(
+    { url: 'https://pert.miempresa.com/tablero', title: 'Tablero' },
+    { taxonomy: merged }
+  );
+  assert.equal(pert.categoryId, 'pert');
+  assert.equal(pert.categoryName, 'PERT');
+  assert.equal(pert.tabGroupColor, 'orange');
+});
+
+test('categorizeTab respeta manualTabAssignments sobre reglas automáticas', () => {
+  const res = categorizeTab(
+    { url: 'https://github.com/org/special-doc', title: 'Special' },
+    {
+      manualTabAssignments: {
+        'https://github.com/org/special-doc': { categoryName: 'PERT' },
+      },
+    }
+  );
+  assert.equal(res.categoryName, 'PERT');
+  assert.equal(res.isManualAssignment, true);
 });

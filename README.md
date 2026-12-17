@@ -25,7 +25,10 @@ Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que anal
   - Filtra por *Pendientes / Leídos*, marca como leído al abrir y sincroniza opcionalmente con **Chrome Reading List** (`chrome.readingList`).
 - **Gestor de duplicados**: detecta URLs repetidas (modo normalizado ignorando `utm_*`, `#hash` y `/` final, o modo URL exacta) y permite cerrar todas las copias sobrantes con un clic.
 - **Snapshots (instantáneas)**: guarda sesiones completas localmente para inspeccionarlas, reabrir temas completos o exportarlas en cualquier momento.
-- **Chrome Tab Groups automáticos**: agrupa y colorea tus pestañas reales por tema dentro de cada ventana (y permite desagrupar en un clic).
+- **Respeto a grupos manuales y editor de temas**:
+  - Detecta tus **Chrome Tab Groups manuales** existentes (por ejemplo un grupo `PERT` de trabajo) y los conserva intactos sin reclasificarlos automáticamente.
+  - Permite **crear y editar temas** (nombre, icono, color, dominios y palabras clave), **mover pestañas** de un tema a otro (`↪️`) y renombrar/recolorear tus grupos de Chrome en vivo (`✏️`).
+- **Chrome Tab Groups automáticos avanzados**: agrupa tus pestañas en Chrome respetando cada ventana o **consolidando cada tema en una sola ventana** (conservando siempre tus grupos manuales), tanto para todos los temas como para un tema individual.
 - **Exportación**: copia o descarga el índice en **Markdown (`.md`)**, **HTML navegable autocontenido con buscador offline (`.html`)** o **JSON (`.json`)**.
 
 ## Instalación en Chrome
