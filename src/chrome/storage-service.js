@@ -3,6 +3,7 @@
  * snapshots históricos, configuración de IA y preferencias de interfaz.
  */
 
+import { createSavedGroupRecord } from '../core/saved-groups.js';
 import { normalizeUrlForDedup, slugify } from '../core/url-utils.js';
 
 const STORAGE_KEYS = {
@@ -10,6 +11,7 @@ const STORAGE_KEYS = {
   CUSTOM_TOPICS: 'tabindex_custom_topics',
   MANUAL_ASSIGNMENTS: 'tabindex_manual_assignments',
   WINDOW_LAYOUTS: 'tabindex_window_layouts',
+  SAVED_GROUPS: 'tabindex_saved_groups',
   SNAPSHOTS: 'tabindex_snapshots',
   AI_CONFIG: 'tabindex_ai_config',
   PREFERENCES: 'tabindex_preferences',
@@ -18,6 +20,7 @@ const STORAGE_KEYS = {
 
 const MAX_SNAPSHOTS = 50;
 const MAX_READ_LATER = 1000;
+const MAX_SAVED_GROUPS = 150;
 
 export const DEFAULT_AI_CONFIG = {
   provider: 'gemini',
@@ -385,4 +388,74 @@ export async function deleteWindowLayout(layoutId) {
   const updated = layouts.filter((l) => l.id !== layoutId);
   await chrome.storage.local.set({ [STORAGE_KEYS.WINDOW_LAYOUTS]: updated });
   return updated;
+}
+
+// --- Grupos guardados (archivar, cerrar y restaurar como Tab Group) ---
+
+export async function getSavedGroups() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.SAVED_GROUPS);
+  return Array.isArray(data[STORAGE_KEYS.SAVED_GROUPS]) ? data[STORAGE_KEYS.SAVED_GROUPS] : [];
+}
+
+export async function saveArchivedGroup(category, options = {}) {
+  const existing = await getSavedGroups();
+  const { record, sourceTabIds, skippedUnsupportedCount } = createSavedGroupRecord(category, {
+    ...options,
+    id: generateId('grp'),
+  });
+  if (record.tabs.length === 0) {
+    throw new Error('Este grupo no contiene URLs restaurables (http/https/file) para guardar.');
+  }
+
+  const updated = [record, ...existing].slice(0, MAX_SAVED_GROUPS);
+  await chrome.storage.local.set({ [STORAGE_KEYS.SAVED_GROUPS]: updated });
+  return {
+    group: record,
+    groups: updated,
+    sourceTabIds,
+    skippedUnsupportedCount,
+  };
+}
+
+export async function renameSavedGroup(groupId, newName) {
+  const trimmed = String(newName || '').trim();
+  if (!trimmed) return getSavedGroups();
+  const groups = await getSavedGroups();
+  const updated = groups.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g));
+  await chrome.storage.local.set({ [STORAGE_KEYS.SAVED_GROUPS]: updated });
+  return updated;
+}
+
+export async function deleteSavedGroup(groupId) {
+  const groups = await getSavedGroups();
+  const updated = groups.filter((g) => g.id !== groupId);
+  await chrome.storage.local.set({ [STORAGE_KEYS.SAVED_GROUPS]: updated });
+  return updated;
+}
+
+export async function removeTabFromSavedGroup(groupId, tabIndex) {
+  const groups = await getSavedGroups();
+  const updated = groups
+    .map((g) => {
+      if (g.id !== groupId) return g;
+      const nextTabs = (g.tabs || []).filter((_, idx) => idx !== tabIndex);
+      return { ...g, tabs: nextTabs };
+    })
+    .filter((g) => (g.tabs || []).length > 0);
+  await chrome.storage.local.set({ [STORAGE_KEYS.SAVED_GROUPS]: updated });
+  return updated;
+}
+
+export async function importSavedGroups(importedGroups = []) {
+  const existing = await getSavedGroups();
+  const existingIds = new Set(existing.map((g) => g.id));
+  const fresh = [];
+  for (const grp of importedGroups) {
+    const id = existingIds.has(grp.id) ? generateId('grp') : grp.id;
+    existingIds.add(id);
+    fresh.push({ ...grp, id });
+  }
+  const updated = [...fresh, ...existing].slice(0, MAX_SAVED_GROUPS);
+  await chrome.storage.local.set({ [STORAGE_KEYS.SAVED_GROUPS]: updated });
+  return { addedCount: fresh.length, groups: updated };
 }

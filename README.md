@@ -28,6 +28,9 @@ Extensión de Google Chrome (**Manifest V3**, sin paso de compilación) que anal
 - **Respeto a grupos manuales y editor de temas**:
   - Detecta tus **Chrome Tab Groups manuales** existentes (por ejemplo un grupo `PERT` de trabajo) y los conserva intactos sin reclasificarlos automáticamente.
   - Permite **crear y editar temas** (nombre, icono, color, dominios y palabras clave), **mover pestañas** de un tema a otro (`↪️`) y renombrar/recolorear tus grupos de Chrome en vivo (`✏️`).
+- **Hibernación por grupo (`💤`) y archivo/restauración de grupos (`📦 Grupos guardados`)**:
+  - Hiberna un grupo/tema completo en 1 clic sin cerrar sus pestañas para liberar RAM al instante.
+  - Archiva cualquier grupo (`📦`) cerrando sus pestañas (0 MB de RAM) y restáuralo cuando quieras en 1 clic como un **Chrome Tab Group** (en la ventana actual o en ventana nueva), con exportación/importación JSON.
 - **Drag & Drop y Reorganizador Automático de Ventanas (`🪟 Reorganizar`)**:
   - Arrastra cualquier pestaña del índice (`⋮⋮`) sobre otra tarjeta de tema o sobre la barra lateral para reacomodarlas al instante (con **Deshacer**).
   - Reorganiza automáticamente tus ventanas de Chrome en 1 clic: genera **X ventanas a medida** metiendo los temas que elijas en cada una (con auto-distribución equilibrada), **1 ventana por tema** o **todo en 1 ventana**, creando los **Chrome Tab Groups** con nombre y color y guardando tus distribuciones como plantillas.

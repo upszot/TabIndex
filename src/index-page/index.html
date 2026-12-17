@@ -31,6 +31,10 @@
           <span>📥 Leer más tarde</span>
           <span class="pill" id="nav-count-readlater">0</span>
         </button>
+        <button class="nav-btn" data-view="savedgroups" type="button">
+          <span>📦 Grupos guardados</span>
+          <span class="pill" id="nav-count-savedgroups">0</span>
+        </button>
         <button class="nav-btn" data-view="duplicates" type="button">
           <span>🔁 Duplicados</span>
           <span class="pill pill-warn" id="nav-count-dups">0</span>
@@ -217,6 +221,28 @@
           <div id="readlater-container" class="topics-container"></div>
         </section>
 
+        <!-- Vista 3.5: Grupos guardados -->
+        <section id="view-savedgroups" class="view-section hidden">
+          <div class="section-toolbar">
+            <div>
+              <h2>📦 Grupos guardados</h2>
+              <p class="section-desc">
+                Grupos archivados y cerrados (0 MB de RAM) listos para restaurar en 1 clic con su nombre, color y Chrome Tab Group originales.
+              </p>
+            </div>
+            <div class="dup-controls">
+              <button id="btn-export-savedgroups" class="btn btn-secondary" type="button">
+                ⬇ Exportar respaldo JSON
+              </button>
+              <button id="btn-import-savedgroups" class="btn btn-secondary" type="button">
+                ⬆ Importar JSON
+              </button>
+              <input id="input-import-savedgroups" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </div>
+          <div id="savedgroups-container" class="topics-container"></div>
+        </section>
+
         <!-- Vista 4: Duplicados -->
         <section id="view-duplicates" class="view-section hidden">
           <div class="section-toolbar">
@@ -316,6 +342,56 @@
         <div class="modal-footer-actions">
           <button id="btn-cancel-bookmarks" class="btn btn-secondary" type="button">Cancelar</button>
           <button id="btn-submit-bookmarks" class="btn btn-bookmarks" type="submit">⭐ Guardar en Favoritos</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Archivar grupo (guardar y cerrar pestañas) -->
+  <div id="modal-archive-group" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-archive-group-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <h2 id="modal-archive-group-title">📦 Guardar grupo para recuperar después</h2>
+        <button id="btn-close-archive-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-archive-group" class="modal-body">
+        <div id="archive-group-summary" class="scope-box"></div>
+
+        <div class="form-row">
+          <label class="grow">
+            Nombre del grupo guardado
+            <input id="archive-group-name" type="text" required />
+          </label>
+          <label>
+            Color
+            <select id="archive-group-color">
+              <option value="blue">Azul</option>
+              <option value="purple">Violeta</option>
+              <option value="cyan">Cian</option>
+              <option value="green">Verde</option>
+              <option value="yellow">Amarillo</option>
+              <option value="orange">Naranja</option>
+              <option value="red">Rojo</option>
+              <option value="pink">Rosa</option>
+              <option value="grey">Gris</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="divider-box">
+          <label class="checkbox-row">
+            <input id="archive-close-tabs" type="checkbox" checked />
+            <span><strong>Cerrar las pestañas de este grupo</strong> en Chrome para liberar RAM</span>
+          </label>
+          <label class="checkbox-row indent-check" id="archive-keep-pinned-wrap">
+            <input id="archive-keep-pinned" type="checkbox" checked />
+            <span>Conservar abiertas las pestañas fijadas (pinned)</span>
+          </label>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-archive" class="btn btn-secondary" type="button">Cancelar</button>
+          <button id="btn-submit-archive" class="btn btn-primary" type="submit">📦 Guardar y cerrar pestañas</button>
         </div>
       </form>
     </div>
