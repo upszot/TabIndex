@@ -102,6 +102,9 @@
               <button id="action-group-tabs" class="dropdown-item" type="button">
                 🗂️ Crear Tab Groups por tema...
               </button>
+              <button id="action-reanalyze-groups" class="dropdown-item" type="button">
+                🔍 Re-analizar grupos seleccionados...
+              </button>
               <button id="action-ungroup-tabs" class="dropdown-item" type="button">
                 Desagrupar todas las pestañas
               </button>
@@ -150,6 +153,20 @@
       <main class="content">
         <!-- Vista 1: Índice temático -->
         <section id="view-topics" class="view-section">
+          <div id="selection-bar" class="selection-bar hidden">
+            <div class="selection-bar-info" id="selection-bar-info"></div>
+            <div class="selection-bar-actions">
+              <button id="btn-reanalyze-selected" class="btn btn-primary btn-sm" type="button">
+                🔍 Re-analizar seleccionados
+              </button>
+              <button id="btn-select-chrome-groups" class="btn btn-secondary btn-sm" type="button">
+                Tildar todos los Grupos Chrome
+              </button>
+              <button id="btn-clear-selection" class="btn btn-secondary btn-sm" type="button">
+                Limpiar selección
+              </button>
+            </div>
+          </div>
           <div id="topics-container" class="topics-container"></div>
         </section>
 
@@ -342,6 +359,58 @@
         <div class="modal-footer-actions">
           <button id="btn-cancel-bookmarks" class="btn btn-secondary" type="button">Cancelar</button>
           <button id="btn-submit-bookmarks" class="btn btn-bookmarks" type="submit">⭐ Guardar en Favoritos</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Re-analizar grupos seleccionados -->
+  <div id="modal-reanalyze" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-reanalyze-title">
+    <div class="modal-card modal-card-lg">
+      <header class="modal-header">
+        <h2 id="modal-reanalyze-title">🔍 Re-analizar grupos seleccionados</h2>
+        <button id="btn-close-reanalyze-modal" class="btn btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-reanalyze" class="modal-body">
+        <div class="reanalyze-top-bar">
+          <div id="reanalyze-selected-chips" class="reorg-chips-wrap"></div>
+          <div class="tab-row-actions">
+            <button id="btn-reanalyze-local" class="btn btn-secondary btn-sm" type="button">⚙️ Re-analizar local</button>
+            <button id="btn-reanalyze-ai" class="btn btn-ai btn-sm" type="button">✨ Re-analizar con IA</button>
+          </div>
+        </div>
+
+        <div id="reanalyze-summary-box" class="scope-box"></div>
+
+        <div id="reanalyze-proposal-list" class="reanalyze-proposal-list"></div>
+
+        <div class="divider-box">
+          <div class="reorg-modes" style="grid-template-columns: repeat(2, 1fr);">
+            <label class="reorg-mode-pill">
+              <input type="radio" name="reanalyze-apply-mode" value="chrome" checked />
+              <span><strong>Aplicar en Chrome Tab Groups</strong> (actualiza solo las pestañas seleccionadas)</span>
+            </label>
+            <label class="reorg-mode-pill">
+              <input type="radio" name="reanalyze-apply-mode" value="index-only" />
+              <span><strong>Aplicar solo en el índice de TabIndex</strong> (sin tocar Chrome todavía)</span>
+            </label>
+          </div>
+
+          <div id="reanalyze-chrome-opts" class="reanalyze-chrome-opts">
+            <label class="checkbox-row">
+              <input id="reanalyze-consolidate" type="checkbox" />
+              <span>Consolidar cada grupo resultante en una sola ventana</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="reanalyze-collapse" type="checkbox" />
+              <span>Colapsar los grupos resultantes en Chrome</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-reanalyze" class="btn btn-secondary" type="button">Cancelar</button>
+          <button id="btn-submit-reanalyze" class="btn btn-primary" type="submit">🔍 Aplicar re-análisis</button>
         </div>
       </form>
     </div>

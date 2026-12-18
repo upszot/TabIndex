@@ -42,6 +42,7 @@ import {
   upsertCustomTopic,
 } from '../chrome/storage-service.js';
 import {
+  applyReanalysisInChrome,
   applyWindowPlan,
   closeTabs,
   closeTabsSafely,
@@ -58,9 +59,13 @@ import {
   ungroupAllTabs,
   updateChromeTabGroups,
 } from '../chrome/tabs-service.js';
-import { AI_PROVIDERS, classifyTabsWithAI } from '../core/ai-classifier.js';
-import { DEFAULT_TAXONOMY, mergeTaxonomy } from '../core/default-taxonomy.js';
+import { AI_PROVIDERS, classifyTabsWithAI, reanalyzeTabsWithAI } from '../core/ai-classifier.js';
+import { DEFAULT_TAXONOMY, VALID_TAB_GROUP_COLORS, mergeTaxonomy } from '../core/default-taxonomy.js';
 import { exportToHtml, exportToJson, exportToMarkdown } from '../core/exporters.js';
+import {
+  buildReanalysisProposal,
+  extractTabsFromSelectedCategories,
+} from '../core/group-reanalyzer.js';
 import { buildTabIndex, filterIndex } from '../core/index-builder.js';
 import { buildMemoryReport, formatBytes } from '../core/memory-estimator.js';
 import {
@@ -92,6 +97,12 @@ const state = {
   savedGroups: [],
   collapsedSavedGroups: new Set(),
   archivingCategory: null,
+  selectedCategoryIds: new Set(),
+  reanalyze: {
+    aiOverrides: null,
+    aiMeta: null,
+    groupEdits: {},
+  },
   readLaterItems: [],
   readLaterFilter: 'pending', // 'pending' | 'read' | 'all'
   memorySortBy: 'impact', // 'impact' | 'memory' | 'idle'
@@ -148,6 +159,7 @@ const dom = {
   dropdownGroup: document.getElementById('dropdown-group'),
   btnGroupMenu: document.getElementById('btn-group-menu'),
   actionGroupTabs: document.getElementById('action-group-tabs'),
+  actionReanalyzeGroups: document.getElementById('action-reanalyze-groups'),
   actionUngroupTabs: document.getElementById('action-ungroup-tabs'),
   btnSaveSnapshot: document.getElementById('btn-save-snapshot'),
   dropdownExport: document.getElementById('dropdown-export'),
@@ -175,6 +187,11 @@ const dom = {
   viewDuplicates: document.getElementById('view-duplicates'),
   viewSnapshots: document.getElementById('view-snapshots'),
   topicsContainer: document.getElementById('topics-container'),
+  selectionBar: document.getElementById('selection-bar'),
+  selectionBarInfo: document.getElementById('selection-bar-info'),
+  btnReanalyzeSelected: document.getElementById('btn-reanalyze-selected'),
+  btnSelectChromeGroups: document.getElementById('btn-select-chrome-groups'),
+  btnClearSelection: document.getElementById('btn-clear-selection'),
   savedGroupsContainer: document.getElementById('savedgroups-container'),
   btnExportSavedGroups: document.getElementById('btn-export-savedgroups'),
   btnImportSavedGroups: document.getElementById('btn-import-savedgroups'),
@@ -218,6 +235,22 @@ const dom = {
   bmSyncRlWrap: document.getElementById('bm-sync-rl-wrap'),
   bmSyncReadingList: document.getElementById('bm-sync-reading-list'),
   btnSubmitBookmarks: document.getElementById('btn-submit-bookmarks'),
+
+  // Modal Re-analizar grupos
+  modalReanalyze: document.getElementById('modal-reanalyze'),
+  btnCloseReanalyzeModal: document.getElementById('btn-close-reanalyze-modal'),
+  btnCancelReanalyze: document.getElementById('btn-cancel-reanalyze'),
+  formReanalyze: document.getElementById('form-reanalyze'),
+  reanalyzeSelectedChips: document.getElementById('reanalyze-selected-chips'),
+  btnReanalyzeLocal: document.getElementById('btn-reanalyze-local'),
+  btnReanalyzeAi: document.getElementById('btn-reanalyze-ai'),
+  reanalyzeSummaryBox: document.getElementById('reanalyze-summary-box'),
+  reanalyzeProposalList: document.getElementById('reanalyze-proposal-list'),
+  reanalyzeApplyModeRadios: Array.from(document.querySelectorAll('input[name="reanalyze-apply-mode"]')),
+  reanalyzeChromeOpts: document.getElementById('reanalyze-chrome-opts'),
+  reanalyzeConsolidate: document.getElementById('reanalyze-consolidate'),
+  reanalyzeCollapse: document.getElementById('reanalyze-collapse'),
+  btnSubmitReanalyze: document.getElementById('btn-submit-reanalyze'),
 
   // Modal Archivar grupo
   modalArchiveGroup: document.getElementById('modal-archive-group'),
@@ -630,8 +663,34 @@ function attachFaviconFallbacks(container) {
   });
 }
 
+function renderSelectionBar() {
+  if (state.activeSnapshot || !state.liveIndex) {
+    dom.selectionBar.classList.add('hidden');
+    return;
+  }
+
+  // Limpiar IDs que ya no existan tras re-escanear
+  const liveIds = new Set(state.liveIndex.categories.map((c) => c.id));
+  for (const id of Array.from(state.selectedCategoryIds)) {
+    if (!liveIds.has(id)) state.selectedCategoryIds.delete(id);
+  }
+
+  const selectedCats = state.liveIndex.categories.filter((c) => state.selectedCategoryIds.has(c.id));
+  if (selectedCats.length === 0) {
+    dom.selectionBar.classList.add('hidden');
+    return;
+  }
+
+  const totalTabs = selectedCats.reduce((acc, c) => acc + c.tabs.length, 0);
+  dom.selectionBar.classList.remove('hidden');
+  dom.selectionBarInfo.textContent = `☑ ${selectedCats.length} ${
+    selectedCats.length === 1 ? 'grupo seleccionado' : 'grupos seleccionados'
+  } (${totalTabs} ${totalTabs === 1 ? 'pestaña' : 'pestañas'})`;
+}
+
 function renderTopicsView(filtered) {
   const isSnapshotMode = Boolean(state.activeSnapshot);
+  renderSelectionBar();
 
   if (filtered.categories.length === 0) {
     dom.topicsContainer.innerHTML = `
@@ -727,10 +786,19 @@ function renderTopicsView(filtered) {
 
       const tabsLabel = `${cat.tabCount} ${cat.tabCount === 1 ? 'pestaña' : 'pestañas'}`;
       const domainsLabel = `${cat.uniqueDomains} ${cat.uniqueDomains === 1 ? 'dominio' : 'dominios'}`;
+      const isSelected = !isSnapshotMode && state.selectedCategoryIds.has(cat.id);
+      const selectCheckboxHtml = isSnapshotMode
+        ? ''
+        : `<input class="cat-select-cb" type="checkbox" data-select-cat="${escapeHtml(cat.id)}" ${
+            isSelected ? 'checked' : ''
+          } title="Tildar este grupo para re-analizar sus pestañas" aria-label="Seleccionar ${escapeHtml(cat.name)}" />`;
 
-      return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}" id="cat-card-${escapeHtml(cat.id)}" data-drop-cat-id="${escapeHtml(cat.id)}">
+      return `<article class="cat-card${isCollapsed ? ' collapsed' : ''}${
+        isSelected ? ' is-selected' : ''
+      }" id="cat-card-${escapeHtml(cat.id)}" data-drop-cat-id="${escapeHtml(cat.id)}">
         <header class="cat-header" data-toggle-cat="${escapeHtml(cat.id)}" style="border-left: 4px solid ${escapeHtml(cat.accentHex)}">
           <div class="cat-title-wrap">
+            ${selectCheckboxHtml}
             <span class="cat-chevron">▾</span>
             <h2><span>${escapeHtml(cat.icon)}</span> ${escapeHtml(cat.name)}</h2>
             ${chromeGroupBadge}
@@ -1312,6 +1380,164 @@ async function openBookmarksModal(options = {}) {
 
 function closeBookmarksModal() {
   dom.modalBookmarks.classList.add('hidden');
+}
+
+// --- Modal Re-analizar grupos seleccionados ---
+
+function getCurrentReanalysisProposal() {
+  return buildReanalysisProposal(state.liveIndex, state.selectedCategoryIds, {
+    customRules: state.customRules,
+    customTopics: state.customTopics,
+    aiOverrides: state.reanalyze.aiOverrides,
+    groupEdits: state.reanalyze.groupEdits,
+  });
+}
+
+function renderReanalyzeModal() {
+  const proposal = getCurrentReanalysisProposal();
+  const s = proposal.summary;
+
+  dom.reanalyzeSelectedChips.innerHTML = proposal.selectedCategories
+    .map(
+      (cat) => `<span class="chip chip-group">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)} (${cat.tabCount})</span>`
+    )
+    .join('');
+
+  const modeNote = state.reanalyze.aiMeta
+    ? ` · <strong>Motor: IA (${escapeHtml(state.reanalyze.aiMeta.model)})</strong>`
+    : ' · <strong>Motor: Local</strong>';
+  const renameBadge = proposal.isPureRename ? ' · 💡 Renombre limpio de grupo' : '';
+
+  dom.reanalyzeSummaryBox.innerHTML = `
+    <strong>${s.totalTabs}</strong> pestañas analizadas en <strong>${s.selectedGroupsCount}</strong> ${
+    s.selectedGroupsCount === 1 ? 'grupo' : 'grupos'
+  }: <strong>${s.movedTabsCount}</strong> cambian de grupo · <strong>${s.stayedTabsCount}</strong> se mantienen · <strong>${
+    s.resultingGroupsCount
+  }</strong> grupos resultantes${modeNote}${renameBadge}.
+  `;
+
+  const applyMode =
+    dom.reanalyzeApplyModeRadios.find((r) => r.checked)?.value || 'chrome';
+  dom.reanalyzeChromeOpts.classList.toggle('hidden', applyMode !== 'chrome');
+
+  const colorOptionsHtml = (selectedColor) => {
+    const labels = {
+      blue: 'Azul',
+      purple: 'Violeta',
+      cyan: 'Cian',
+      green: 'Verde',
+      yellow: 'Amarillo',
+      orange: 'Naranja',
+      red: 'Rojo',
+      pink: 'Rosa',
+      grey: 'Gris',
+    };
+    return VALID_TAB_GROUP_COLORS.map(
+      (c) => `<option value="${c}"${selectedColor === c ? ' selected' : ''}>${labels[c] || c}</option>`
+    ).join('');
+  };
+
+  dom.reanalyzeProposalList.innerHTML = proposal.proposedGroups
+    .map((grp) => {
+      const tabsHtml = grp.tabs
+        .map((tab) => {
+          const diffChip = tab.changed
+            ? `<span class="chip chip-dup" title="Cambia de grupo">${escapeHtml(tab.fromCategoryName)} → ${escapeHtml(
+                grp.name
+              )}</span>`
+            : '<span class="chip chip-ok">Se mantiene</span>';
+          return `<li class="reanalyze-tab-row">
+            <span class="reanalyze-tab-title" title="${escapeHtml(tab.url)}">${escapeHtml(tab.title)}</span>
+            ${diffChip}
+          </li>`;
+        })
+        .join('');
+
+      return `<div class="reanalyze-group-card" style="border-left: 4px solid ${escapeHtml(grp.accentHex)}">
+        <div class="reanalyze-group-header">
+          <span>${escapeHtml(grp.icon)}</span>
+          <input
+            type="text"
+            data-reanalyze-group-name="${escapeHtml(grp.id)}"
+            value="${escapeHtml(grp.name)}"
+            aria-label="Nombre del grupo propuesto"
+          />
+          <select data-reanalyze-group-color="${escapeHtml(grp.id)}" aria-label="Color del grupo">
+            ${colorOptionsHtml(grp.tabGroupColor)}
+          </select>
+          <span class="pill pill-tabs">${grp.tabs.length} ${grp.tabs.length === 1 ? 'pestaña' : 'pestañas'}</span>
+        </div>
+        <ul class="reanalyze-tab-list">${tabsHtml}</ul>
+      </div>`;
+    })
+    .join('');
+
+  dom.btnSubmitReanalyze.disabled = s.totalTabs === 0;
+}
+
+function openReanalyzeModal() {
+  if (!state.liveIndex) return;
+  if (state.selectedCategoryIds.size === 0) {
+    // Si el usuario abrió desde el menú sin tildar ninguno, tildar automáticamente los Chrome Tab Groups si hay
+    const chromeCats = state.liveIndex.categories.filter((c) => c.isChromeGroup);
+    if (chromeCats.length > 0) {
+      chromeCats.forEach((c) => state.selectedCategoryIds.add(c.id));
+      renderAll();
+    } else {
+      showToast('Tilda primero uno o más grupos usando las casillas ☑ de las tarjetas.');
+      return;
+    }
+  }
+
+  state.reanalyze.aiOverrides = null;
+  state.reanalyze.aiMeta = null;
+  state.reanalyze.groupEdits = {};
+  renderReanalyzeModal();
+  dom.modalReanalyze.classList.remove('hidden');
+}
+
+function closeReanalyzeModal() {
+  dom.modalReanalyze.classList.add('hidden');
+}
+
+async function runSelectedReanalysisWithAI() {
+  if (!state.aiConfig?.apiKey?.trim()) {
+    closeReanalyzeModal();
+    openSettingsModal('ai');
+    showToast('Configura tu API key de Gemini u OpenAI para re-analizar con IA.');
+    return;
+  }
+
+  const providerMeta = AI_PROVIDERS[state.aiConfig.provider] || AI_PROVIDERS.gemini;
+  const granted = await ensureHostPermission(providerMeta.originPermission);
+  if (!granted) {
+    showToast(`Permiso de red denegado para ${providerMeta.name}.`, true);
+    return;
+  }
+
+  const { tabs } = extractTabsFromSelectedCategories(state.liveIndex, state.selectedCategoryIds);
+  const existingGroupNames = (state.liveIndex?.categories || [])
+    .filter((c) => !state.selectedCategoryIds.has(c.id))
+    .map((c) => c.name);
+
+  dom.btnReanalyzeAi.disabled = true;
+  dom.btnReanalyzeAi.textContent = '✨ Analizando...';
+  try {
+    const result = await reanalyzeTabsWithAI(tabs, state.aiConfig, {
+      taxonomy: getEffectiveTaxonomy(),
+      existingGroupNames,
+    });
+    state.reanalyze.aiOverrides = result.overrides;
+    state.reanalyze.aiMeta = { provider: providerMeta.name, model: result.model };
+    state.reanalyze.groupEdits = {};
+    renderReanalyzeModal();
+    showToast(`✨ Re-análisis IA listo (${result.processedCount} pestañas evaluadas con ${result.model}).`);
+  } catch (err) {
+    showToast(`Error IA en re-análisis: ${err.message}`, true);
+  } finally {
+    dom.btnReanalyzeAi.disabled = false;
+    dom.btnReanalyzeAi.textContent = '✨ Re-analizar con IA';
+  }
 }
 
 // --- Modal Archivar grupo (guardar y cerrar pestañas) ---
@@ -2088,6 +2314,117 @@ function bindEvents() {
     openTabGroupsModal();
   });
 
+  dom.actionReanalyzeGroups.addEventListener('click', () => {
+    closeAllDropdowns();
+    openReanalyzeModal();
+  });
+
+  // Barra de selección de grupos + Modal Re-analizar
+  dom.btnReanalyzeSelected.addEventListener('click', openReanalyzeModal);
+
+  dom.btnSelectChromeGroups.addEventListener('click', () => {
+    const chromeCats = (state.liveIndex?.categories || []).filter((c) => c.isChromeGroup);
+    chromeCats.forEach((c) => state.selectedCategoryIds.add(c.id));
+    renderAll();
+  });
+
+  dom.btnClearSelection.addEventListener('click', () => {
+    state.selectedCategoryIds.clear();
+    renderAll();
+  });
+
+  dom.btnCloseReanalyzeModal.addEventListener('click', closeReanalyzeModal);
+  dom.btnCancelReanalyze.addEventListener('click', closeReanalyzeModal);
+  dom.modalReanalyze.addEventListener('click', (e) => {
+    if (e.target === dom.modalReanalyze) closeReanalyzeModal();
+  });
+
+  dom.btnReanalyzeLocal.addEventListener('click', () => {
+    state.reanalyze.aiOverrides = null;
+    state.reanalyze.aiMeta = null;
+    state.reanalyze.groupEdits = {};
+    renderReanalyzeModal();
+    showToast('Propuesta recalculada con el motor local.');
+  });
+
+  dom.btnReanalyzeAi.addEventListener('click', runSelectedReanalysisWithAI);
+
+  dom.reanalyzeApplyModeRadios.forEach((r) => {
+    r.addEventListener('change', renderReanalyzeModal);
+  });
+
+  dom.reanalyzeProposalList.addEventListener('input', (e) => {
+    const nameInput = e.target.closest('[data-reanalyze-group-name]');
+    if (nameInput) {
+      const grpId = nameInput.dataset.reanalyzeGroupName;
+      state.reanalyze.groupEdits[grpId] = {
+        ...(state.reanalyze.groupEdits[grpId] || {}),
+        name: nameInput.value,
+      };
+    }
+  });
+
+  dom.reanalyzeProposalList.addEventListener('change', (e) => {
+    const colorSel = e.target.closest('[data-reanalyze-group-color]');
+    if (colorSel) {
+      const grpId = colorSel.dataset.reanalyzeGroupColor;
+      state.reanalyze.groupEdits[grpId] = {
+        ...(state.reanalyze.groupEdits[grpId] || {}),
+        color: colorSel.value,
+      };
+      renderReanalyzeModal();
+    }
+  });
+
+  dom.formReanalyze.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const proposal = getCurrentReanalysisProposal();
+    const applyMode =
+      dom.reanalyzeApplyModeRadios.find((r) => r.checked)?.value || 'chrome';
+
+    dom.btnSubmitReanalyze.disabled = true;
+    try {
+      if (applyMode === 'index-only') {
+        for (const grp of proposal.proposedGroups) {
+          for (const tab of grp.tabs) {
+            state.manualTabAssignments = await setManualTabAssignment(tab.dedupKey, {
+              categoryId: grp.id,
+              categoryName: grp.name,
+              icon: grp.icon,
+              color: grp.tabGroupColor,
+            });
+          }
+        }
+        state.selectedCategoryIds.clear();
+        closeReanalyzeModal();
+        rebuildLiveIndex();
+        renderAll();
+        showToast(
+          `🔍 Re-análisis aplicado en TabIndex (${proposal.summary.totalTabs} pestañas en ${proposal.summary.resultingGroupsCount} grupos).`
+        );
+      } else {
+        const res = await applyReanalysisInChrome(proposal.proposedGroups, {
+          consolidateAcrossWindows: dom.reanalyzeConsolidate.checked,
+          collapseGroups: dom.reanalyzeCollapse.checked,
+          skipPinned: true,
+        });
+        if (res.movedDedupKeys?.length > 0) {
+          state.manualTabAssignments = await removeManualTabAssignments(res.movedDedupKeys);
+        }
+        state.selectedCategoryIds.clear();
+        closeReanalyzeModal();
+        await scanAndRefresh(false);
+        showToast(
+          `🔍 Re-análisis aplicado en Chrome: ${res.tabsProcessed} pestañas reorganizadas en ${res.groupsAffected} Tab Groups.`
+        );
+      }
+    } catch (err) {
+      showToast(`Error al aplicar re-análisis: ${err.message}`, true);
+    } finally {
+      dom.btnSubmitReanalyze.disabled = false;
+    }
+  });
+
   dom.btnCloseTabGroupsModal.addEventListener('click', closeTabGroupsModal);
   dom.btnCancelTabGroups.addEventListener('click', closeTabGroupsModal);
   dom.modalTabGroups.addEventListener('click', (e) => {
@@ -2481,7 +2818,23 @@ function bindEvents() {
   });
 
   // --- Interacciones en Vista Índice por tema ---
+  dom.topicsContainer.addEventListener('change', (e) => {
+    const selectCb = e.target.closest('[data-select-cat]');
+    if (!selectCb) return;
+    const catId = selectCb.dataset.selectCat;
+    if (selectCb.checked) state.selectedCategoryIds.add(catId);
+    else state.selectedCategoryIds.delete(catId);
+    const card = selectCb.closest('.cat-card');
+    if (card) card.classList.toggle('is-selected', selectCb.checked);
+    renderSelectionBar();
+  });
+
   dom.topicsContainer.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-select-cat]')) {
+      e.stopPropagation();
+      return;
+    }
+
     const discardCatBtn = e.target.closest('[data-discard-category]');
     if (discardCatBtn) {
       e.stopPropagation();

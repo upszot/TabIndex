@@ -3,6 +3,20 @@
 Todos los cambios relevantes de **TabIndex** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto adopta [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.1.0] - 2026-12-17
+
+### Agregado
+- **Re-análisis selectivo de grupos tildados (`🔍 Re-analizar grupos seleccionados`)**:
+  - Casillas de selección (`☑`) directamente en cada tarjeta de grupo/tema en *Índice por tema* y barra contextual superior con acciones rápidas (*Re-analizar seleccionados*, *Tildar todos los Grupos Chrome*, *Limpiar selección*).
+  - Nuevo módulo puro `src/core/group-reanalyzer.js` que re-evalúa únicamente las pestañas de los grupos tildados (dejando intactos los no seleccionados, como `Pert`).
+  - **Modal interactivo de propuesta y vista previa (`#modal-reanalyze`)**:
+    - Permite re-analizar con el **motor local** o con **IA (`reanalyzeTabsWithAI`)** enviando contexto del grupo actual para proponer mejores nombres y reubicar pestañas fuera de lugar.
+    - Muestra el diff exacto por pestaña (`Grupo origen → Grupo destino` o `Se mantiene`) y permite **editar en línea el nombre y color** de cada grupo resultante antes de aplicar.
+    - Dos modos de aplicación: **directamente en Chrome Tab Groups** (`applyReanalysisInChrome`, reutilizando automáticamente cualquier grupo existente del mismo nombre en la ventana destino para no duplicarlo, con opción de consolidar entre ventanas o colapsar) o **solo en el índice de TabIndex**.
+- Pruebas unitarias en `tests/group-reanalyzer.test.js` y extensión de `tests/ai-classifier.test.js` (42 pruebas en total).
+
+---
+
 ## [1.0.5] - 2026-12-17
 
 ### Agregado

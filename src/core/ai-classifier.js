@@ -180,3 +180,98 @@ export async function classifyTabsWithAI(tabs, config, options = {}) {
     model,
   };
 }
+
+/**
+ * Construye el prompt especializado para re-analizar pestañas que ya están dentro de grupos,
+ * permitiendo renombrar grupos imprecisos y mover pestañas fuera de lugar al tema adecuado.
+ */
+export function buildReanalysisPrompt(tabBatch, taxonomyNames, existingGroupNames = []) {
+  const categoriesList = taxonomyNames.join(', ');
+  const existingNote =
+    existingGroupNames.length > 0
+      ? `Grupos existentes en el navegador que puedes reutilizar si encajan bien: ${existingGroupNames.join(', ')}.`
+      : '';
+
+  return [
+    'Eres un organizador experto de pestañas de Chrome.',
+    'El usuario seleccionó algunos de sus grupos actuales para RE-ANALIZAR sus pestañas.',
+    'Tu tarea es evaluar cada pestaña según su título y URL (sin quedarte atado al grupo anterior si no corresponde):',
+    '- Si una pestaña pertenece a otro tema, muévela a un tema más preciso.',
+    '- Si un grupo tiene un nombre genérico o mezclado, propón nombres de temas claros y cortos en español (1 a 3 palabras, ej. "Kubernetes", "Desarrollo y Código", "IA", "Finanzas").',
+    `Categorías base sugeridas: ${categoriesList}.`,
+    existingNote,
+    'Devuelve EXCLUSIVAMENTE un objeto JSON válido con la forma:',
+    '{"assignments":[{"id":1,"category":"Nombre del tema"}]}',
+    '',
+    'Pestañas seleccionadas para re-analizar:',
+    JSON.stringify(tabBatch),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Re-analiza mediante IA únicamente las pestañas de los grupos seleccionados por el usuario.
+ */
+export async function reanalyzeTabsWithAI(tabs, config, options = {}) {
+  const {
+    fetchImpl = globalThis.fetch,
+    batchSize = 60,
+    taxonomy = DEFAULT_TAXONOMY,
+    existingGroupNames = [],
+  } = options;
+
+  if (!config || !config.apiKey || !config.apiKey.trim()) {
+    throw new Error('Configura primero una API key válida en Configuración → IA para re-analizar con IA.');
+  }
+
+  const providerId = config.provider === 'openai' ? 'openai' : 'gemini';
+  const providerMeta = AI_PROVIDERS[providerId];
+  const model = (config.model || '').trim() || providerMeta.defaultModel;
+  const stripQuery = config.stripQuery !== false;
+  const includeInternal = Boolean(config.includeInternal);
+
+  const eligibleTabs = (tabs || []).filter((t) => includeInternal || !isInternalBrowserUrl(t.url));
+  const overrides = new Map();
+
+  if (eligibleTabs.length === 0) {
+    return { overrides, processedCount: 0, provider: providerId, model };
+  }
+
+  const taxonomyNames = taxonomy
+    .filter((c) => c.id !== 'sistema' && c.id !== 'otros')
+    .map((c) => c.name);
+
+  for (let i = 0; i < eligibleTabs.length; i += batchSize) {
+    const slice = eligibleTabs.slice(i, i + batchSize);
+    const payload = slice.map((t) => ({
+      id: t.id,
+      currentGroup: String(t.currentGroupName || '').slice(0, 60),
+      title: String(t.title || '').slice(0, 140),
+      url: sanitizeUrlForAI(t.url, { stripQuery }).slice(0, 220),
+    }));
+
+    const prompt = buildReanalysisPrompt(payload, taxonomyNames, existingGroupNames);
+    const parsed =
+      providerId === 'openai'
+        ? await callOpenAI({ apiKey: config.apiKey.trim(), model, prompt, fetchImpl })
+        : await callGemini({ apiKey: config.apiKey.trim(), model, prompt, fetchImpl });
+
+    const assignments = Array.isArray(parsed?.assignments) ? parsed.assignments : [];
+    for (const item of assignments) {
+      if (item && item.id != null && typeof item.category === 'string' && item.category.trim()) {
+        overrides.set(Number(item.id), {
+          categoryName: item.category.trim(),
+          reason: `Re-análisis IA (${providerMeta.name}: ${model})`,
+        });
+      }
+    }
+  }
+
+  return {
+    overrides,
+    processedCount: overrides.size,
+    provider: providerId,
+    model,
+  };
+}
